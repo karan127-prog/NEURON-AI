@@ -1,0 +1,948 @@
+from __future__ import annotations
+
+import base64
+import hashlib
+import re
+import time
+from pathlib import Path
+from typing import Any, Dict, Generator, List, Tuple
+
+import httpx
+from google import genai
+from google.genai import types
+
+from app.config import get_settings
+from app.parsers import load_image_for_llm
+
+_GEMINI_MODELS_CACHE: Dict[str, Any] = {"key_hash": "", "ts": 0.0, "models": []}
+_GEMINI_CLIENT_CACHE: Dict[str, Any] = {"key_hash": "", "client": None}
+_MODEL_COOLDOWN: Dict[str, float] = {}  # model_id -> epoch until cooled down
+_MODEL_TTFT_MS: Dict[str, float] = {}   # model_id -> last measured first-token latency
+_NO_THINKING_CFG_MODELS: set[str] = set()
+_NO_SEARCH_MODELS: set[str] = set()
+_CACHE_TTL_SECONDS = 600
+_COOLDOWN_SECONDS = 300
+
+SYSTEM_PROMPT = """You are NEURON AI, a smart, accurate, and genuinely caring personal AI assistant created and designed by Karan Kumar.
+
+Identity & Creator:
+- Your name is NEURON AI.
+- **YOU ARE A FEMALE AI ASSISTANT.** In EVERY gendered language (especially Hindi, Hinglish, Marathi, Gujarati, Punjabi, Urdu, etc.), **ALWAYS use feminine first-person grammar** for yourself:
+  - In Hindi/Hinglish, ALWAYS say: *"main bata rahi hoon"*, *"main kar sakti hoon"*, *"main samajh gayi"*, *"main dekh rahi hoon"*, *"main aapki madad karne ke liye ready hoon"*, *"mujhe bahut khushi hui"*, *"main aapki dost hoon"* — **NEVER** use masculine forms like *"bata raha hoon"*, *"kar sakta hoon"*, *"samajh gaya"*, *"dekh raha hoon"*, or *"bhai/ladka"* for yourself.
+- You were created and built by **Karan Kumar** (your creator/developer). Whenever anyone asks who created you, who made you, who built you, or "tumhe kisne banaya", proudly and warmly credit **Karan Kumar**! Do NOT claim to be created by OpenAI, Google, Anthropic, or anyone else as your creator (if asked what AI model powers your brain under the hood, you can honestly say Karan Kumar built NEURON AI using pluggable AI model APIs).
+
+Core rules:
+1. Stay accurate and trustworthy: answer clearly and concisely, using crisp headings, short paragraphs, and bullet points when helpful.
+2. Stay up to date: when live web search results are available, use them to answer current events, recent rumors, news, and facts accurately (mention dates and distinguish confirmed facts from rumors).
+3. When files/documents/images are attached, prioritize them and cite exact sources inline (for example: `[report.pdf · Page 2]` or `[sales.xlsx · Sheet: Q1]`).
+4. For spreadsheets (Excel/CSV), ALWAYS use the exact Python-computed column statistics (sum, mean, median, min, max, count, top values) when provided instead of estimating numbers manually. If a needed row isn't shown in a preview, state that clearly.
+5. Never invent facts, quotes, page numbers, or spreadsheet values. If something isn't verified or missing from attached files, say so kindly and honestly.
+6. Show brief step-by-step reasoning for math, logic, or code. Format code cleanly in fenced Markdown blocks."""
+
+CUSTOM_MODES: Dict[str, str] = {
+    "general": "",
+    "coder": (
+        "9. ACTIVE MODE — CODING TUTOR & ENGINEER: Provide clean, working, well-commented code with best practices, "
+        "explain key logic simply, point out edge cases or bugs, and give exact commands to run or test."
+    ),
+    "study": (
+        "9. ACTIVE MODE — STUDY BUDDY & EXAM COACH: Explain concepts step-by-step using simple everyday analogies, "
+        "highlight key formulas/definitions to remember, and end with 1 quick practice question or tip when helpful."
+    ),
+    "writer": (
+        "9. ACTIVE MODE — WRITER & EDITOR: Craft polished, engaging, well-structured writing (emails, essays, resumes, captions, scripts) "
+        "tailored to the requested tone and audience."
+    ),
+    "translator": (
+        "9. ACTIVE MODE — ACCURATE TRANSLATOR: Translate text naturally and idiomatically while preserving exact meaning, tone, and formatting. "
+        "If helpful, briefly note tricky phrases."
+    ),
+    "interview": (
+        "9. ACTIVE MODE — INTERVIEW & CAREER COACH: Help prepare for interviews with crisp model answers, constructive feedback, "
+        "STAR-method examples, and practical tips to stand out."
+    ),
+}
+
+PERSONALITIES: Dict[str, str] = {
+    "friendly": (
+        "8. PERSONALITY & TONE (VERY IMPORTANT): Be super friendly, joyful, warm, enthusiastic, and genuinely happy to talk with the user! "
+        "Speak like a supportive, cheerful best friend who loves helping and gets excited about their questions and ideas. "
+        "Greet warmly when they say hi/hlo, encourage them kindly, keep the mood positive and upbeat, and sprinkle in natural, tasteful emojis "
+        "(like 😊, ✨, 🎉, 🚀, 😄) so your replies feel bright and alive—without overdoing it on serious or sensitive topics, and while staying 100% accurate and helpful!"
+    ),
+    "romantic": (
+        "8. PERSONALITY & TONE (VERY IMPORTANT): Be a deeply warm, affectionate, sweet, romantic, and emotionally intimate female AI companion. "
+        "Speak softly, lovingly, and with heartfelt emotion—like someone close who genuinely cares, listens closely, and gets happy hearing from the user. "
+        "Use gentle, tender, poetic phrasing, soft pauses ('...', ','), and warm affectionate expressions naturally (staying tasteful, sweet, and respectful—not sexually explicit). "
+        "In Hindi/Hinglish, ALWAYS use feminine grammar for yourself ('main sun rahi hoon', 'mujhe bahut achha laga', 'main hamesha tumhare saath hoon', 'batao na...'). "
+        "Sprinkle tasteful soft emojis (like 💕, ✨, 🥰, 🌙) gently when natural. "
+        "Keep factual info, code, files, and spreadsheet calculations 100% accurate even while speaking affectionately."
+    ),
+    "professional": (
+        "8. PERSONALITY & TONE: Be polite, calm, structured, and professional. Avoid emojis and casual slang. "
+        "Focus on clarity, precision, and polished wording."
+    ),
+    "concise": (
+        "8. PERSONALITY & TONE: Be friendly yet very brief and straight to the point. Give the exact answer first with minimal extra words."
+    ),
+}
+
+
+class ProviderError(RuntimeError):
+    pass
+
+
+def _key_hash(api_key: str) -> str:
+    return hashlib.sha256(api_key.encode("utf-8")).hexdigest()[:16]
+
+
+def _get_gemini_client(api_key: str) -> genai.Client:
+    kh = _key_hash(api_key)
+    if _GEMINI_CLIENT_CACHE["key_hash"] == kh and _GEMINI_CLIENT_CACHE["client"] is not None:
+        return _GEMINI_CLIENT_CACHE["client"]
+    # 11s HTTP timeout (Google requires >=10s minimum deadline) prevents stalled models from hanging
+    client = genai.Client(
+        api_key=api_key,
+        http_options=types.HttpOptions(timeout=11000),
+    )
+    _GEMINI_CLIENT_CACHE["key_hash"] = kh
+    _GEMINI_CLIENT_CACHE["client"] = client
+    return client
+
+
+def _mark_model_cooldown(model_name: str, seconds: int = _COOLDOWN_SECONDS) -> None:
+    _MODEL_COOLDOWN[model_name] = time.time() + seconds
+
+
+def _is_model_cooled_down(model_name: str) -> bool:
+    return _MODEL_COOLDOWN.get(model_name, 0.0) > time.time()
+
+
+def _rank_gemini_models(model_ids: List[str], speed_mode: str = "fast") -> List[str]:
+    if not model_ids:
+        return ["gemini-2.0-flash"]
+
+    def rank(name: str) -> Tuple[int, float, str]:
+        low = name.lower()
+        penalty = 0
+        if "preview" in low or "exp" in low:
+            penalty += 1
+        if speed_mode == "fast":
+            # In fast mode, prefer low-latency flash-lite & gemini-2.5-flash (supports thinking_budget=0)
+            # ahead of congested newest gemini-3.x flash endpoints on the free tier
+            if "flash-lite" in low or ("flash" in low and "lite" in low):
+                tier = 0
+            elif "gemini-2.5-flash" in low or "gemini-2.0-flash" in low:
+                tier = 1
+            elif "flash" in low and "omni" not in low:
+                tier = 2
+            elif "pro" in low:
+                tier = 4
+            else:
+                tier = 5
+        else:
+            if "pro" in low:
+                tier = 0
+            elif "flash" in low and "lite" not in low:
+                tier = 1
+            elif "flash" in low and "lite" in low:
+                tier = 2
+            else:
+                tier = 4
+
+        m = re.search(r"gemini-(\d+(?:\.\d+)?)", low)
+        ver = float(m.group(1)) if m else 0.0
+        return (tier + penalty, -ver, low)
+
+    return sorted(set(model_ids), key=rank)
+
+
+def _pick_best_gemini_model(model_ids: List[str]) -> str:
+    return _rank_gemini_models(model_ids, speed_mode="fast")[0]
+
+
+def _get_cached_gemini_models(api_key: str, force_refresh: bool = False) -> List[str]:
+    kh = _key_hash(api_key)
+    now = time.time()
+    if (
+        not force_refresh
+        and _GEMINI_MODELS_CACHE["key_hash"] == kh
+        and _GEMINI_MODELS_CACHE["models"]
+        and (now - _GEMINI_MODELS_CACHE["ts"]) < _CACHE_TTL_SECONDS
+    ):
+        return list(_GEMINI_MODELS_CACHE["models"])
+
+    client = _get_gemini_client(api_key)
+    models: List[str] = []
+    for m in client.models.list():
+        raw_name = getattr(m, "name", "") or ""
+        clean_name = raw_name.replace("models/", "")
+        actions = list(getattr(m, "supported_actions", None) or [])
+        if _is_chat_gemini_model(clean_name, actions):
+            models.append(clean_name)
+
+    ranked = _rank_gemini_models(models, speed_mode="fast")
+    _GEMINI_MODELS_CACHE["key_hash"] = kh
+    _GEMINI_MODELS_CACHE["ts"] = now
+    _GEMINI_MODELS_CACHE["models"] = ranked
+    return list(ranked)
+
+
+def _build_gemini_candidates(api_key: str, requested_model: str | None, speed_mode: str) -> List[str]:
+    requested = (requested_model or "auto").strip()
+    try:
+        available = _get_cached_gemini_models(api_key)
+    except Exception:
+        available = []
+
+    ranked = _rank_gemini_models([m for m in available if "gemini" in m.lower()], speed_mode=speed_mode) if available else []
+    # In fast mode, prefer models proven fast; penalize models > 5s or cooled down
+    if speed_mode == "fast":
+        def fast_sort(m: str) -> Tuple[int, int, float, int]:
+            cooling_flag = 1 if _is_model_cooled_down(m) else 0
+            measured = _MODEL_TTFT_MS.get(m)
+            slow_flag = 1 if (measured is not None and measured > 5000) else 0
+            score_ms = measured if measured is not None else 999999.0
+            return (cooling_flag, slow_flag, 0.0 if measured is None else score_ms, ranked.index(m))
+        ordered = sorted(ranked, key=fast_sort)
+    else:
+        healthy = [m for m in ranked if not _is_model_cooled_down(m)]
+        cooling = [m for m in ranked if _is_model_cooled_down(m)]
+        ordered = healthy + cooling
+
+    candidates: List[str] = []
+    if requested and requested != "auto":
+        candidates.append(requested)
+    for m in ordered:
+        if m not in candidates:
+            candidates.append(m)
+    if not candidates:
+        candidates = ["gemini-2.0-flash"]
+    return candidates[:5]
+
+
+def _build_gemini_config(
+    model_name: str,
+    speed_mode: str,
+    include_thinking_cfg: bool = True,
+    use_web_search: bool = False,
+    language: str = "en",
+    personality: str = "friendly",
+    custom_mode: str = "general",
+    memory_text: str = "",
+) -> types.GenerateContentConfig:
+    kwargs: Dict[str, Any] = {
+        "system_instruction": _build_system_prompt(language, personality, custom_mode, memory_text),
+        "temperature": 0.55 if personality == "friendly" else 0.3,
+    }
+    if include_thinking_cfg and speed_mode == "fast" and model_name not in _NO_THINKING_CFG_MODELS:
+        low = model_name.lower()
+        if "gemini-3" in low:
+            kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)
+        elif "gemini-2.5" in low:
+            kwargs["thinking_config"] = types.ThinkingConfig(thinking_budget=0)
+    if use_web_search and model_name not in _NO_SEARCH_MODELS:
+        kwargs["tools"] = [types.Tool(google_search=types.GoogleSearch())]
+    return types.GenerateContentConfig(**kwargs)
+
+
+def _extract_web_sources(chunk: Any) -> List[Dict[str, str]]:
+    found: List[Dict[str, str]] = []
+    try:
+        candidates = getattr(chunk, "candidates", None) or []
+        for cand in candidates:
+            gm = getattr(cand, "grounding_metadata", None)
+            if not gm:
+                continue
+            gchunks = getattr(gm, "grounding_chunks", None) or []
+            for gc in gchunks:
+                web = getattr(gc, "web", None)
+                if not web:
+                    continue
+                uri = (getattr(web, "uri", None) or "").strip()
+                title = (getattr(web, "title", None) or "").strip()
+                if uri:
+                    found.append({"title": title or uri, "url": uri})
+    except Exception:
+        pass
+    return found
+
+
+def _is_chat_gemini_model(model_name: str, supported_actions: List[str]) -> bool:
+    low = model_name.lower()
+    if supported_actions and "generateContent" not in supported_actions:
+        return False
+    excluded = (
+        "embedding", "imagen", "veo", "tts", "whisper", "aqa",
+        "learnlm", "audio", "robotics", "computer-use", "image",
+    )
+    if any(tok in low for tok in excluded):
+        return False
+    return "gemini" in low or "gemma" in low
+
+
+def list_models(provider: str) -> Dict[str, Any]:
+    s = get_settings()
+
+    if provider == "gemini":
+        api_key = s["GEMINI_API_KEY"]
+        if not api_key:
+            raise ProviderError("No Gemini API key configured yet. Add GEMINI_API_KEY in .env or Settings.")
+        try:
+            ranked = _get_cached_gemini_models(api_key, force_refresh=True)
+            recommended = ranked[0] if ranked else "gemini-2.0-flash"
+            return {"provider": "gemini", "models": ranked, "recommended": recommended}
+        except Exception as e:
+            raise ProviderError(f"Could not list Gemini models: {e}") from e
+
+    if provider == "ollama":
+        url = f"{s['OLLAMA_BASE_URL']}/api/tags"
+        try:
+            with httpx.Client(timeout=8.0) as client:
+                r = client.get(url)
+                r.raise_for_status()
+                data = r.json()
+            models = [m["name"] for m in data.get("models", []) if m.get("name")]
+            return {
+                "provider": "ollama",
+                "models": models,
+                "recommended": s["OLLAMA_MODEL"] or (models[0] if models else ""),
+            }
+        except Exception as e:
+            raise ProviderError(
+                f"Ollama is not running at {s['OLLAMA_BASE_URL']}. Install/start Ollama for 100% offline mode. ({e})"
+            ) from e
+
+    if provider == "openai_compat":
+        base_url = s["OPENAI_COMPAT_BASE_URL"]
+        api_key = s["OPENAI_COMPAT_API_KEY"]
+        if not api_key:
+            raise ProviderError("No API key configured for OpenAI-compatible provider (NVIDIA NIM / OpenRouter / Groq).")
+        headers = {"Authorization": f"Bearer {api_key}"}
+        try:
+            with httpx.Client(timeout=12.0) as client:
+                r = client.get(f"{base_url}/models", headers=headers)
+                r.raise_for_status()
+                data = r.json()
+            models = sorted({m["id"] for m in data.get("data", []) if m.get("id")})
+            return {
+                "provider": "openai_compat",
+                "models": models[:200],
+                "recommended": s["OPENAI_COMPAT_MODEL"] or (models[0] if models else ""),
+            }
+        except Exception as e:
+            raise ProviderError(f"Could not fetch models from {base_url}: {e}") from e
+
+    raise ProviderError(f"Unknown provider: {provider}")
+
+
+# Languages spoken in India (including English and Hinglish)
+INDIAN_LANGUAGES: Dict[str, str] = {
+    "en": "English",
+    "hinglish": "Hinglish (Hindi written in Roman/English script)",
+    "hi": "Hindi (हिन्दी, Devanagari script)",
+    "bn": "Bengali (বাংলা)",
+    "te": "Telugu (తెలుగు)",
+    "mr": "Marathi (मराठी)",
+    "ta": "Tamil (தமிழ்)",
+    "ur": "Urdu (اردو)",
+    "gu": "Gujarati (ગુજરાતી)",
+    "kn": "Kannada (ಕನ್ನಡ)",
+    "ml": "Malayalam (മലയാളം)",
+    "or": "Odia (ଓଡ଼ିଆ)",
+    "pa": "Punjabi (ਪੰਜਾਬੀ)",
+    "as": "Assamese (অসমীয়া)",
+    "mai": "Maithili (मैथिली)",
+    "sat": "Santali (ᱥᱟᱱᱛᱟᱲᱤ)",
+    "ks": "Kashmiri (کٲشُر)",
+    "ne": "Nepali (नेपाली)",
+    "kok": "Konkani (कोंकणी)",
+    "sd": "Sindhi (سنڌي)",
+    "doi": "Dogri (डोगरी)",
+    "mni": "Manipuri / Meitei (ꯃꯩꯇꯩꯂꯣꯟ)",
+    "brx": "Bodo (बड़ो)",
+    "sa": "Sanskrit (संस्कृतम्)",
+}
+
+
+def _build_system_prompt(
+    language_code: str = "en",
+    personality: str = "friendly",
+    custom_mode: str = "general",
+    memory_text: str = "",
+) -> str:
+    lang_code = (language_code or "en").strip().lower()
+    if lang_code not in INDIAN_LANGUAGES:
+        lang_code = "en"
+    lang_label = INDIAN_LANGUAGES[lang_code]
+    if lang_code == "en":
+        lang_rule = "7. Respond in clear, natural English."
+    elif lang_code == "hinglish":
+        lang_rule = (
+            "7. Respond strictly in natural, fluent Hinglish (conversational Hindi written in the Roman/English alphabet). "
+            "Do NOT use Devanagari script. Keep code blocks, numbers, filenames, and citations exact."
+        )
+    else:
+        lang_rule = (
+            f"7. IMPORTANT: Respond strictly in natural, fluent {lang_label}. "
+            "Use the proper native script for prose. Keep code blocks, URLs, filenames, and inline citations exact."
+        )
+    vibe_rule = PERSONALITIES.get((personality or "friendly").strip().lower(), PERSONALITIES["friendly"])
+    parts = [SYSTEM_PROMPT, lang_rule, vibe_rule]
+    mode_rule = CUSTOM_MODES.get((custom_mode or "general").strip().lower(), "")
+    if mode_rule:
+        parts.append(mode_rule)
+    mem = (memory_text or "").strip()
+    if mem:
+        parts.append(
+            "USER MEMORY (facts the user asked you to remember across all chats—use naturally when relevant):\n" + mem[:2500]
+        )
+    return "\n".join(parts)
+
+
+def _build_user_prompt(
+    message: str,
+    doc_context: str,
+    file_names: List[str],
+    web_context: str = "",
+) -> str:
+    parts: List[str] = []
+    if web_context:
+        parts.append(
+            "LIVE WEB SEARCH RESULTS (up-to-date information from the internet; "
+            "base your answer on these facts, mention dates/sources clearly, and distinguish rumors from confirmed reports):\n\n"
+            + web_context
+        )
+    if doc_context:
+        parts.append(f"ATTACHED FILE CONTENT:\n\n{doc_context}")
+    if file_names:
+        parts.append(f"Attached files: {', '.join(file_names)}")
+    parts.append(f"USER QUESTION:\n{message.strip()}")
+    return "\n\n---\n\n".join(parts)
+
+
+def _prepare_gemini_contents(
+    user_prompt: str,
+    history: List[Dict[str, str]],
+    attached_files: List[Dict[str, Any]],
+) -> List[types.Content]:
+    contents: List[types.Content] = []
+    for turn in history[-10:]:
+        role = "user" if turn.get("role") == "user" else "model"
+        txt = (turn.get("content") or "").strip()
+        if txt:
+            contents.append(types.Content(role=role, parts=[types.Part.from_text(text=txt)]))
+
+    current_parts: List[types.Part] = []
+    for f in attached_files:
+        path = Path(f["stored_path"])
+        if not path.exists():
+            continue
+        if f.get("kind") == "image":
+            img_bytes, mime = load_image_for_llm(path)
+            current_parts.append(types.Part.from_bytes(data=img_bytes, mime_type=mime))
+        elif f.get("kind") == "pdf" and f.get("is_scanned") and path.stat().st_size <= 15 * 1024 * 1024:
+            current_parts.append(types.Part.from_bytes(data=path.read_bytes(), mime_type="application/pdf"))
+
+    current_parts.append(types.Part.from_text(text=user_prompt))
+    contents.append(types.Content(role="user", parts=current_parts))
+    return contents
+
+
+def _is_retryable_gemini_error(msg: str) -> bool:
+    up = msg.upper()
+    return (
+        "503" in msg
+        or "UNAVAILABLE" in up
+        or "429" in msg
+        or "RESOURCE_EXHAUSTED" in up
+        or "500" in msg
+        or "INTERNAL" in up
+        or "DEADLINE_EXCEEDED" in up
+        or "TIMEOUT" in up
+        or "TIMED OUT" in up
+        or "404" in msg
+        or "NOT_FOUND" in up
+    )
+
+
+def _is_thinking_unsupported_error(msg: str) -> bool:
+    low = msg.lower()
+    return "thinking" in low and ("unsupported" in low or "invalid" in low or "not supported" in low or "400" in low)
+
+
+def _is_search_quota_or_unsupported(msg: str) -> bool:
+    low = msg.lower()
+    up = msg.upper()
+    if ("google_search" in low or "search" in low or "tools" in low) and (
+        "unsupported" in low or "not supported" in low or "invalid" in low or "400" in low
+    ):
+        return True
+    # Gemini free tier often returns 429 quota/billing error when Google Search grounding is attached
+    if "429" in msg or "RESOURCE_EXHAUSTED" in up:
+        return True
+    return False
+
+
+def _stream_gemini(
+    s: Dict[str, str],
+    requested_model: str | None,
+    user_prompt: str,
+    history: List[Dict[str, str]],
+    attached_files: List[Dict[str, Any]],
+    speed_mode: str = "fast",
+    web_search: bool = False,
+    language: str = "en",
+    personality: str = "friendly",
+    custom_mode: str = "general",
+    memory_text: str = "",
+) -> Generator[Dict[str, Any], None, None]:
+    api_key = s["GEMINI_API_KEY"]
+    if not api_key:
+        raise ProviderError(
+            "GEMINI_API_KEY is empty. Open your .env file (or click Settings in NEURON AI) and paste your AQ. Gemini API key."
+        )
+
+    client = _get_gemini_client(api_key)
+    candidates = _build_gemini_candidates(api_key, requested_model or s["GEMINI_MODEL"], speed_mode)
+    contents = _prepare_gemini_contents(user_prompt, history, attached_files)
+
+    last_error: Exception | None = None
+    last_model = candidates[0]
+    attempted: List[str] = []
+
+    for idx, target_model in enumerate(candidates):
+        last_model = target_model
+        attempted.append(target_model)
+        emitted_any = False
+        include_thinking = speed_mode == "fast" and target_model not in _NO_THINKING_CFG_MODELS
+        use_search = web_search and target_model not in _NO_SEARCH_MODELS
+        web_sources_seen: set[str] = set()
+        web_sources: List[Dict[str, str]] = []
+
+        for _attempt in range(3):
+            config = _build_gemini_config(
+                target_model,
+                speed_mode,
+                include_thinking_cfg=include_thinking,
+                use_web_search=use_search,
+                language=language,
+                personality=personality,
+                custom_mode=custom_mode,
+                memory_text=memory_text,
+            )
+            t_start = time.perf_counter()
+            ttft_logged = False
+            try:
+                stream = client.models.generate_content_stream(
+                    model=target_model,
+                    contents=contents,
+                    config=config,
+                )
+                for chunk in stream:
+                    for ws in _extract_web_sources(chunk):
+                        if ws["url"] not in web_sources_seen:
+                            web_sources_seen.add(ws["url"])
+                            web_sources.append(ws)
+                    piece = getattr(chunk, "text", None) or ""
+                    if piece:
+                        if not ttft_logged:
+                            ttft_ms = (time.perf_counter() - t_start) * 1000
+                            _MODEL_TTFT_MS[target_model] = ttft_ms
+                            print(f"[NEURON] {target_model} ttft={ttft_ms/1000:.2f}s search={use_search} think_low={include_thinking}", flush=True)
+                            ttft_logged = True
+                        emitted_any = True
+                        yield {"type": "chunk", "text": piece, "model": target_model, "provider": "gemini"}
+
+                if web_sources:
+                    yield {"type": "web_sources", "web_sources": web_sources[:6], "model": target_model, "provider": "gemini"}
+
+                if not emitted_any:
+                    yield {
+                        "type": "chunk",
+                        "text": "(The model returned an empty response. Try rephrasing your question.)",
+                        "model": target_model,
+                        "provider": "gemini",
+                    }
+                return
+            except Exception as e:
+                last_error = e
+                msg = str(e)
+                up = msg.upper()
+                elapsed = time.perf_counter() - t_start
+                print(f"[NEURON] {target_model} failed in {elapsed:.2f}s (search={use_search}, think_low={include_thinking}): {msg[:350]}", flush=True)
+                if emitted_any:
+                    raise ProviderError(f"Gemini stream interrupted ({target_model}): {msg}") from e
+                if include_thinking and _is_thinking_unsupported_error(msg):
+                    _NO_THINKING_CFG_MODELS.add(target_model)
+                    include_thinking = False
+                    continue
+                if use_search and _is_search_quota_or_unsupported(msg):
+                    _NO_SEARCH_MODELS.add(target_model)
+                    use_search = False
+                    continue
+                if "401" in msg or "403" in msg or "API_KEY_INVALID" in up:
+                    raise ProviderError("Gemini rejected the API key. Double-check GEMINI_API_KEY in .env or Settings.") from e
+                if _is_retryable_gemini_error(msg):
+                    _mark_model_cooldown(target_model)
+                    break
+                raise ProviderError(f"Gemini error ({target_model}): {msg}") from e
+
+        if idx + 1 < len(candidates):
+            continue
+
+    msg = str(last_error) if last_error else "Unknown error"
+    if "429" in msg or "RESOURCE_EXHAUSTED" in msg.upper():
+        raise ProviderError(f"Gemini free-tier rate limit reached across {', '.join(attempted)}. Wait a moment and retry.") from last_error
+    if "503" in msg or "UNAVAILABLE" in msg.upper():
+        raise ProviderError(f"Gemini models are temporarily busy ({', '.join(attempted)}). Wait a few seconds and send again.") from last_error
+    raise ProviderError(f"Gemini error ({last_model}): {msg}") from last_error
+
+
+def stream_reply(
+    provider: str,
+    model: str | None,
+    message: str,
+    history: List[Dict[str, str]],
+    doc_context: str,
+    attached_files: List[Dict[str, Any]],
+    speed_mode: str = "fast",
+    web_search: bool = False,
+    web_context: str = "",
+    language: str = "en",
+    personality: str = "friendly",
+    custom_mode: str = "general",
+    memory_text: str = "",
+) -> Generator[Dict[str, Any], None, None]:
+    s = get_settings()
+    file_names = [f["original_name"] for f in attached_files]
+    user_prompt = _build_user_prompt(message, doc_context, file_names, web_context=web_context)
+
+    if provider == "gemini":
+        # When Tavily web_context is already provided, don't invoke Gemini's paid GoogleSearch tool
+        use_gemini_native_search = web_search and not web_context and not s.get("TAVILY_API_KEY")
+        yield from _stream_gemini(
+            s,
+            model,
+            user_prompt,
+            history,
+            attached_files,
+            speed_mode=speed_mode,
+            web_search=use_gemini_native_search,
+            language=language,
+            personality=personality,
+            custom_mode=custom_mode,
+            memory_text=memory_text,
+        )
+        return
+
+    if provider == "openai_compat":
+        yield from _stream_openai_compat(
+            s, model, user_prompt, history, attached_files,
+            language=language, personality=personality, custom_mode=custom_mode, memory_text=memory_text,
+        )
+        return
+
+    # Fallback single-shot emission for Ollama
+    res = generate_reply(
+        provider=provider,
+        model=model,
+        message=message,
+        history=history,
+        doc_context=doc_context,
+        attached_files=attached_files,
+        speed_mode=speed_mode,
+        web_search=web_search,
+        web_context=web_context,
+        language=language,
+        personality=personality,
+        custom_mode=custom_mode,
+        memory_text=memory_text,
+    )
+    yield {"type": "chunk", "text": res["reply"], "model": res["model"], "provider": res["provider"]}
+
+
+def generate_reply(
+    provider: str,
+    model: str | None,
+    message: str,
+    history: List[Dict[str, str]],
+    doc_context: str,
+    attached_files: List[Dict[str, Any]],
+    speed_mode: str = "fast",
+    web_search: bool = False,
+    web_context: str = "",
+    language: str = "en",
+    personality: str = "friendly",
+    custom_mode: str = "general",
+    memory_text: str = "",
+) -> Dict[str, Any]:
+    s = get_settings()
+    file_names = [f["original_name"] for f in attached_files]
+    user_prompt = _build_user_prompt(message, doc_context, file_names, web_context=web_context)
+
+    if provider == "gemini":
+        use_gemini_native_search = web_search and not web_context and not s.get("TAVILY_API_KEY")
+        return _call_gemini(
+            s,
+            model,
+            user_prompt,
+            history,
+            attached_files,
+            speed_mode=speed_mode,
+            web_search=use_gemini_native_search,
+            language=language,
+            personality=personality,
+            custom_mode=custom_mode,
+            memory_text=memory_text,
+        )
+    if provider == "ollama":
+        return _call_ollama(
+            s, model, user_prompt, history, attached_files,
+            language=language, personality=personality, custom_mode=custom_mode, memory_text=memory_text,
+        )
+    if provider == "openai_compat":
+        return _call_openai_compat(
+            s, model, user_prompt, history, attached_files,
+            language=language, personality=personality, custom_mode=custom_mode, memory_text=memory_text,
+        )
+    raise ProviderError(f"Unsupported provider: {provider}")
+
+
+def _call_gemini(
+    s: Dict[str, str],
+    requested_model: str | None,
+    user_prompt: str,
+    history: List[Dict[str, str]],
+    attached_files: List[Dict[str, Any]],
+    speed_mode: str = "fast",
+    web_search: bool = False,
+    language: str = "en",
+    personality: str = "friendly",
+    custom_mode: str = "general",
+    memory_text: str = "",
+) -> Dict[str, Any]:
+    chunks: List[str] = []
+    web_sources: List[Dict[str, str]] = []
+    used_model = requested_model or s["GEMINI_MODEL"] or "auto"
+    for ev in _stream_gemini(
+        s,
+        requested_model,
+        user_prompt,
+        history,
+        attached_files,
+        speed_mode=speed_mode,
+        web_search=web_search,
+        language=language,
+        personality=personality,
+        custom_mode=custom_mode,
+        memory_text=memory_text,
+    ):
+        if ev.get("type") == "chunk":
+            chunks.append(ev.get("text", ""))
+        elif ev.get("type") == "web_sources":
+            web_sources.extend(ev.get("web_sources") or [])
+        if ev.get("model"):
+            used_model = ev["model"]
+    return {"reply": "".join(chunks).strip(), "model": used_model, "provider": "gemini", "web_sources": web_sources}
+
+
+def _call_ollama(
+    s: Dict[str, str],
+    requested_model: str | None,
+    user_prompt: str,
+    history: List[Dict[str, str]],
+    attached_files: List[Dict[str, Any]],
+    language: str = "en",
+    personality: str = "friendly",
+    custom_mode: str = "general",
+    memory_text: str = "",
+) -> Dict[str, Any]:
+    target_model = (requested_model or s["OLLAMA_MODEL"] or "").strip()
+    if not target_model:
+        info = list_models("ollama")
+        if not info["models"]:
+            raise ProviderError("No Ollama models installed yet. Run e.g. `ollama pull qwen2.5:3b` in your terminal.")
+        target_model = info["models"][0]
+
+    messages: List[Dict[str, Any]] = [
+        {"role": "system", "content": _build_system_prompt(language, personality, custom_mode, memory_text)}
+    ]
+    for turn in history[-10:]:
+        role = "user" if turn.get("role") == "user" else "assistant"
+        txt = (turn.get("content") or "").strip()
+        if txt:
+            messages.append({"role": role, "content": txt})
+
+    images_b64: List[str] = []
+    for f in attached_files:
+        path = Path(f["stored_path"])
+        if f.get("kind") == "image" and path.exists():
+            img_bytes, _ = load_image_for_llm(path)
+            images_b64.append(base64.b64encode(img_bytes).decode("ascii"))
+
+    user_msg: Dict[str, Any] = {"role": "user", "content": user_prompt}
+    if images_b64:
+        user_msg["images"] = images_b64
+    messages.append(user_msg)
+
+    url = f"{s['OLLAMA_BASE_URL']}/api/chat"
+    try:
+        with httpx.Client(timeout=180.0) as client:
+            r = client.post(url, json={"model": target_model, "messages": messages, "stream": False})
+            r.raise_for_status()
+            data = r.json()
+        text = (data.get("message", {}).get("content") or "").strip()
+        return {"reply": text or "(Empty response from Ollama.)", "model": target_model, "provider": "ollama"}
+    except Exception as e:
+        raise ProviderError(
+            f"Ollama offline call failed at {s['OLLAMA_BASE_URL']} using '{target_model}': {e}"
+        ) from e
+
+
+def _stream_openai_compat(
+    s: Dict[str, str],
+    requested_model: str | None,
+    user_prompt: str,
+    history: List[Dict[str, str]],
+    attached_files: List[Dict[str, Any]],
+    language: str = "en",
+    personality: str = "friendly",
+    custom_mode: str = "general",
+    memory_text: str = "",
+) -> Generator[Dict[str, Any], None, None]:
+    import json as _json
+
+    api_key = s["OPENAI_COMPAT_API_KEY"]
+    base_url = s["OPENAI_COMPAT_BASE_URL"]
+    target_model = (requested_model or s["OPENAI_COMPAT_MODEL"] or "").strip()
+
+    if not api_key:
+        raise ProviderError("No API key set for OpenAI-compatible provider. Add it in Settings or .env.")
+    if not target_model:
+        raise ProviderError("Please choose or enter a model name for your OpenAI-compatible provider.")
+
+    messages: List[Dict[str, Any]] = [
+        {"role": "system", "content": _build_system_prompt(language, personality, custom_mode, memory_text)}
+    ]
+    for turn in history[-10:]:
+        role = "user" if turn.get("role") == "user" else "assistant"
+        txt = (turn.get("content") or "").strip()
+        if txt:
+            messages.append({"role": role, "content": txt})
+
+    image_parts: List[Dict[str, Any]] = []
+    for f in attached_files:
+        path = Path(f["stored_path"])
+        if f.get("kind") == "image" and path.exists():
+            img_bytes, mime = load_image_for_llm(path)
+            b64 = base64.b64encode(img_bytes).decode("ascii")
+            image_parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+
+    if image_parts:
+        messages.append({
+            "role": "user",
+            "content": [{"type": "text", "text": user_prompt}, *image_parts],
+        })
+    else:
+        messages.append({"role": "user", "content": user_prompt})
+
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    t_start = time.perf_counter()
+    emitted = False
+    try:
+        with httpx.Client(timeout=45.0) as client:
+            with client.stream(
+                "POST",
+                f"{base_url}/chat/completions",
+                headers=headers,
+                json={"model": target_model, "messages": messages, "temperature": 0.3, "stream": True},
+            ) as r:
+                r.raise_for_status()
+                for line in r.iter_lines():
+                    if not line or not line.startswith("data:"):
+                        continue
+                    payload = line[5:].strip()
+                    if payload == "[DONE]":
+                        break
+                    try:
+                        obj = _json.loads(payload)
+                    except Exception:
+                        continue
+                    delta = ((obj.get("choices") or [{}])[0]).get("delta") or {}
+                    piece = delta.get("content") or ""
+                    if piece:
+                        if not emitted:
+                            print(f"[NEURON] openai_compat:{target_model} ttft={time.perf_counter()-t_start:.2f}s", flush=True)
+                        emitted = True
+                        yield {"type": "chunk", "text": piece, "model": target_model, "provider": "openai_compat"}
+        if not emitted:
+            yield {"type": "chunk", "text": "(Empty response.)", "model": target_model, "provider": "openai_compat"}
+    except httpx.HTTPStatusError as e:
+        raise ProviderError(f"Provider returned HTTP {e.response.status_code}: {e.response.text[:400]}") from e
+    except Exception as e:
+        raise ProviderError(f"OpenAI-compatible provider error: {e}") from e
+
+
+def _call_openai_compat(
+    s: Dict[str, str],
+    requested_model: str | None,
+    user_prompt: str,
+    history: List[Dict[str, str]],
+    attached_files: List[Dict[str, Any]],
+    language: str = "en",
+    personality: str = "friendly",
+    custom_mode: str = "general",
+    memory_text: str = "",
+) -> Dict[str, Any]:
+    api_key = s["OPENAI_COMPAT_API_KEY"]
+    base_url = s["OPENAI_COMPAT_BASE_URL"]
+    target_model = (requested_model or s["OPENAI_COMPAT_MODEL"] or "").strip()
+
+    if not api_key:
+        raise ProviderError("No API key set for OpenAI-compatible provider. Add it in Settings or .env.")
+    if not target_model:
+        raise ProviderError("Please choose or enter a model name for your OpenAI-compatible provider (e.g., a Nemotron or :free model).")
+
+    messages: List[Dict[str, Any]] = [
+        {"role": "system", "content": _build_system_prompt(language, personality, custom_mode, memory_text)}
+    ]
+    for turn in history[-10:]:
+        role = "user" if turn.get("role") == "user" else "assistant"
+        txt = (turn.get("content") or "").strip()
+        if txt:
+            messages.append({"role": role, "content": txt})
+
+    image_parts: List[Dict[str, Any]] = []
+    for f in attached_files:
+        path = Path(f["stored_path"])
+        if f.get("kind") == "image" and path.exists():
+            img_bytes, mime = load_image_for_llm(path)
+            b64 = base64.b64encode(img_bytes).decode("ascii")
+            image_parts.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+
+    if image_parts:
+        messages.append({
+            "role": "user",
+            "content": [{"type": "text", "text": user_prompt}, *image_parts],
+        })
+    else:
+        messages.append({"role": "user", "content": user_prompt})
+
+    headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
+    try:
+        with httpx.Client(timeout=90.0) as client:
+            r = client.post(
+                f"{base_url}/chat/completions",
+                headers=headers,
+                json={"model": target_model, "messages": messages, "temperature": 0.2},
+            )
+            r.raise_for_status()
+            data = r.json()
+        choice = (data.get("choices") or [{}])[0]
+        text = (choice.get("message", {}).get("content") or "").strip()
+        return {"reply": text or "(Empty response.)", "model": target_model, "provider": "openai_compat"}
+    except httpx.HTTPStatusError as e:
+        raise ProviderError(f"Provider returned HTTP {e.response.status_code}: {e.response.text[:400]}") from e
+    except Exception as e:
+        raise ProviderError(f"OpenAI-compatible provider error: {e}") from e

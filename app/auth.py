@@ -1,0 +1,268 @@
+from __future__ import annotations
+
+import hashlib
+import hmac
+import re
+import secrets
+import time
+from typing import Any, Dict, List, Optional
+
+from fastapi import HTTPException, Request
+
+from app.db import db_get_usage_today, db_is_signup_open, get_conn, hash_session_token, log_event
+
+SESSION_COOKIE_NAME = "neuron_session"
+SESSION_TTL_SECONDS = 14 * 24 * 3600  # 14 days
+PBKDF2_ITERATIONS = 210_000
+
+
+def _clean_username(username: str) -> str:
+    u = (username or "").strip().lower()
+    if not re.fullmatch(r"[a-z0-9._-]{3,32}", u):
+        raise ValueError("Username must be 3–32 characters (letters, numbers, ., _, -).")
+    return u
+
+
+def _hash_password(password: str, salt_hex: Optional[str] = None) -> tuple[str, str]:
+    if not password or len(password) < 4:
+        raise ValueError("Password must be at least 4 characters.")
+    salt = salt_hex or secrets.token_hex(16)
+    dk = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode("utf-8"),
+        bytes.fromhex(salt),
+        PBKDF2_ITERATIONS,
+    )
+    return dk.hex(), salt
+
+
+def _verify_password(password: str, expected_hash: str, salt_hex: str) -> bool:
+    try:
+        actual_hash, _ = _hash_password(password, salt_hex=salt_hex)
+        return hmac.compare_digest(actual_hash, expected_hash)
+    except Exception:
+        return False
+
+
+def _row_to_public_user(row: Any) -> Dict[str, Any]:
+    uname = row["username"]
+    return {
+        "username": uname,
+        "display_name": row["display_name"] or uname,
+        "role": row["role"],
+        "disabled": bool(row["disabled"]),
+        "daily_limit": int(row["daily_limit"]) if "daily_limit" in row.keys() and row["daily_limit"] is not None else 0,
+        "usage_today": db_get_usage_today(uname),
+        "created_at": int(row["created_at"]),
+        "last_login_at": int(row["last_login_at"]),
+    }
+
+
+def has_any_users() -> bool:
+    conn = get_conn()
+    try:
+        return conn.execute("SELECT 1 FROM users LIMIT 1").fetchone() is not None
+    finally:
+        conn.close()
+
+
+def register_user(username: str, password: str, display_name: str = "", admin_override: bool = False) -> Dict[str, Any]:
+    uname = _clean_username(username)
+    dname = (display_name or uname).strip()[:60]
+    pw_hash, salt = _hash_password(password)
+    now = int(time.time())
+
+    conn = get_conn()
+    try:
+        if conn.execute("SELECT 1 FROM users WHERE username=?", (uname,)).fetchone():
+            raise ValueError("That username is already taken.")
+
+        user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+        is_first = user_count == 0
+        if not is_first and not admin_override and not db_is_signup_open():
+            raise ValueError("Public signup is currently closed (invite-only mode). Ask the Admin to create your account.")
+        role = "admin" if is_first else "user"
+        final_display = dname or ("Karan Kumar" if is_first else uname)
+
+        conn.execute(
+            """
+            INSERT INTO users
+                (username, display_name, role, password_hash, salt, disabled, created_at, last_login_at)
+            VALUES (?, ?, ?, ?, ?, 0, ?, ?)
+            """,
+            (uname, final_display, role, pw_hash, salt, now, now),
+        )
+        raw_token = secrets.token_urlsafe(32)
+        conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+        conn.execute(
+            "INSERT INTO sessions (token_hash, username, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (hash_session_token(raw_token), uname, now, now + SESSION_TTL_SECONDS),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM users WHERE username=?", (uname,)).fetchone()
+    finally:
+        conn.close()
+
+    log_event(uname, "register", f"role={role}")
+    return {"user": _row_to_public_user(row), "token": raw_token}
+
+
+def login_user(username: str, password: str) -> Dict[str, Any]:
+    uname = (username or "").strip().lower()
+    now = int(time.time())
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM users WHERE username=?", (uname,)).fetchone()
+        if not row or not _verify_password(password, row["password_hash"], row["salt"]):
+            log_event(uname or "unknown", "login_failed", "invalid credentials")
+            raise ValueError("Invalid username or password.")
+        if row["disabled"]:
+            log_event(uname, "login_blocked", "account disabled")
+            raise ValueError("This account has been disabled by the Admin.")
+
+        conn.execute("UPDATE users SET last_login_at=? WHERE username=?", (now, uname))
+        raw_token = secrets.token_urlsafe(32)
+        conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+        conn.execute(
+            "INSERT INTO sessions (token_hash, username, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (hash_session_token(raw_token), uname, now, now + SESSION_TTL_SECONDS),
+        )
+        conn.commit()
+        updated = conn.execute("SELECT * FROM users WHERE username=?", (uname,)).fetchone()
+    finally:
+        conn.close()
+
+    log_event(uname, "login", "success")
+    return {"user": _row_to_public_user(updated), "token": raw_token}
+
+
+def logout_token(raw_token: Optional[str]) -> None:
+    if not raw_token:
+        return
+    tok_hash = hash_session_token(raw_token)
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT username FROM sessions WHERE token_hash=?", (tok_hash,)).fetchone()
+        conn.execute("DELETE FROM sessions WHERE token_hash=?", (tok_hash,))
+        conn.commit()
+        if row:
+            log_event(row["username"], "logout", "session revoked")
+    finally:
+        conn.close()
+
+
+def get_session_user(raw_token: Optional[str]) -> Optional[Dict[str, Any]]:
+    if not raw_token:
+        return None
+    tok_hash = hash_session_token(raw_token)
+    now = int(time.time())
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            """
+            SELECT u.*, s.expires_at
+            FROM sessions s
+            JOIN users u ON u.username = s.username
+            WHERE s.token_hash = ?
+            """,
+            (tok_hash,),
+        ).fetchone()
+        if not row:
+            return None
+        if int(row["expires_at"]) < now:
+            conn.execute("DELETE FROM sessions WHERE token_hash=?", (tok_hash,))
+            conn.commit()
+            return None
+        if row["disabled"]:
+            return None
+        return _row_to_public_user(row)
+    finally:
+        conn.close()
+
+
+def list_all_users() -> List[Dict[str, Any]]:
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM users ORDER BY CASE WHEN role='admin' THEN 0 ELSE 1 END, created_at ASC"
+        ).fetchall()
+        return [_row_to_public_user(r) for r in rows]
+    finally:
+        conn.close()
+
+
+def admin_update_user(
+    actor_username: str,
+    target_username: str,
+    role: Optional[str] = None,
+    disabled: Optional[bool] = None,
+    new_password: Optional[str] = None,
+    daily_limit: Optional[int] = None,
+) -> Dict[str, Any]:
+    uname = (target_username or "").strip().lower()
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM users WHERE username=?", (uname,)).fetchone()
+        if not row:
+            raise ValueError("User not found.")
+
+        if role is not None:
+            if role not in {"admin", "user"}:
+                raise ValueError("Role must be 'admin' or 'user'.")
+            if uname == actor_username and role != "admin":
+                raise ValueError("You cannot remove your own Admin role.")
+            conn.execute("UPDATE users SET role=? WHERE username=?", (role, uname))
+
+        if disabled is not None:
+            if uname == actor_username and disabled:
+                raise ValueError("You cannot disable your own Admin account.")
+            conn.execute("UPDATE users SET disabled=? WHERE username=?", (1 if disabled else 0, uname))
+            if disabled:
+                conn.execute("DELETE FROM sessions WHERE username=?", (uname,))
+
+        if daily_limit is not None:
+            lim = max(0, min(10000, int(daily_limit)))
+            conn.execute("UPDATE users SET daily_limit=? WHERE username=?", (lim, uname))
+
+        if new_password:
+            pw_hash, salt = _hash_password(new_password)
+            conn.execute("UPDATE users SET password_hash=?, salt=? WHERE username=?", (pw_hash, salt, uname))
+            conn.execute("DELETE FROM sessions WHERE username=?", (uname,))
+
+        conn.commit()
+        updated = conn.execute("SELECT * FROM users WHERE username=?", (uname,)).fetchone()
+    finally:
+        conn.close()
+
+    log_event(actor_username, "admin_update_user", f"target={uname} role={role} disabled={disabled} limit={daily_limit}")
+    return _row_to_public_user(updated)
+
+
+def admin_delete_user(actor_username: str, target_username: str) -> None:
+    uname = (target_username or "").strip().lower()
+    if uname == actor_username:
+        raise ValueError("You cannot delete your own Admin account.")
+    conn = get_conn()
+    try:
+        cur = conn.execute("DELETE FROM users WHERE username=?", (uname,))
+        if cur.rowcount == 0:
+            raise ValueError("User not found.")
+        conn.commit()
+    finally:
+        conn.close()
+    log_event(actor_username, "admin_delete_user", f"target={uname}")
+
+
+def require_user(request: Request) -> Dict[str, Any]:
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    user = get_session_user(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Please log in to use NEURON AI.")
+    return user
+
+
+def require_admin(request: Request) -> Dict[str, Any]:
+    user = require_user(request)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Admin access required.")
+    return user

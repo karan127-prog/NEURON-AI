@@ -1,0 +1,1087 @@
+from __future__ import annotations
+
+import json
+import re
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
+from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from app.auth import (
+    SESSION_COOKIE_NAME,
+    SESSION_TTL_SECONDS,
+    admin_delete_user,
+    admin_update_user,
+    get_session_user,
+    has_any_users,
+    list_all_users,
+    login_user,
+    logout_token,
+    register_user,
+    require_admin,
+    require_user,
+)
+from app.charts import build_chart_spec_prompt, create_chart_png
+from app.config import DATA_DIR, STATIC_DIR, UPLOADS_DIR, get_public_status, get_settings, update_settings
+from app.db import (
+    db_add_memory,
+    db_add_reminder,
+    db_create_backup_file,
+    db_delete_chat,
+    db_delete_file,
+    db_delete_generated,
+    db_delete_reminder,
+    db_get_creator,
+    db_get_file,
+    db_get_generated,
+    db_get_memories,
+    db_get_usage_today,
+    db_get_user_daily_limit,
+    db_insert_file,
+    db_is_signup_open,
+    db_list_chats,
+    db_list_files,
+    db_list_generated,
+    db_list_reminders,
+    db_record_usage,
+    db_replace_memories,
+    db_set_creator,
+    db_set_signup_open,
+    db_update_reminder,
+    db_upsert_chat,
+    get_db_stats_and_logs,
+    log_event,
+)
+from app.smart_helpers import detect_chart_intent, extract_auto_memory, extract_reminder_intent
+from app.web_reader import extract_urls, fetch_url_context
+from app.generators import (
+    GENERATED_DIR,
+    KIND_META,
+    _safe_slug,
+    build_spec_prompt,
+    create_docx_file,
+    create_image_file,
+    create_pdf_file,
+    create_pptx_file,
+    create_xlsx_file,
+    detect_creation_intent,
+    extract_json_object,
+    register_generated_file,
+)
+from app.parsers import SUPPORTED_EXTENSIONS, parse_file, select_relevant_context
+from app.providers import CUSTOM_MODES, INDIAN_LANGUAGES, ProviderError, generate_reply, list_models, stream_reply
+from app.search import should_skip_web_search, tavily_search
+from app.tts import INDIAN_FEMALE_VOICES, SARVAM_FEMALE_SPEAKERS, synthesize_speech_bytes
+
+MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
+REGISTRY_PATH = DATA_DIR / "files.json"
+MEMORY_PATH = DATA_DIR / "memory.json"
+
+DEFAULT_MEMORY = {
+    "creator": "Karan Kumar",
+    "items": [],
+}
+
+
+def _load_memory(username: str = "", is_admin: bool = False) -> Dict[str, Any]:
+    return {
+        "creator": db_get_creator(),
+        "items": db_get_memories(username) if username else [],
+    }
+
+
+def _save_memory(mem: Dict[str, Any], username: str = "", is_admin: bool = False) -> Dict[str, Any]:
+    creator = db_get_creator()
+    if is_admin and mem.get("creator") is not None:
+        creator = db_set_creator(mem.get("creator"))
+    saved_items = db_replace_memories(username, mem.get("items") or []) if username else []
+    return {"creator": creator, "items": saved_items}
+
+
+def _memory_prompt_text(user: Dict[str, Any]) -> str:
+    mem = _load_memory(user["username"], is_admin=(user.get("role") == "admin"))
+    lines: List[str] = [f"- Current user's name: {user.get('display_name') or user['username']} (role: {user.get('role', 'user')})"]
+    if mem["creator"] and mem["creator"] != "Karan Kumar":
+        lines.append(f"- Creator/Builder of NEURON AI: {mem['creator']}")
+    for it in mem["items"]:
+        lines.append(f"- {it}")
+    return "\n".join(lines)
+
+
+def _can_access_entry(entry: Dict[str, Any], user: Dict[str, Any]) -> bool:
+    if user.get("role") == "admin":
+        return True
+    return entry.get("owner") == user["username"]
+
+
+def _user_safe_status(user: Dict[str, Any]) -> Dict[str, Any]:
+    raw = get_public_status()
+    if user.get("role") == "admin":
+        return raw
+    # Hide sensitive key previews, account IDs, and local paths from non-admin users!
+    return {
+        "app_name": "NEURON AI",
+        "web_search": {"provider": "tavily", "configured": raw["web_search"]["configured"]},
+        "image_gen": {"provider": raw["image_gen"]["provider"], "cloudflare_configured": raw["image_gen"]["cloudflare_configured"]},
+        "tts": {"provider": raw["tts"]["provider"], "sarvam_configured": raw["tts"]["sarvam_configured"]},
+        "providers": {
+            "gemini": {"configured": raw["providers"]["gemini"]["configured"], "model": raw["providers"]["gemini"]["model"]},
+            "ollama": {"configured": raw["providers"]["ollama"]["configured"], "model": raw["providers"]["ollama"]["model"]},
+            "openai_compat": {"configured": raw["providers"]["openai_compat"]["configured"], "model": raw["providers"]["openai_compat"]["model"]},
+        },
+    }
+
+app = FastAPI(title="NEURON AI", version="1.0.0")
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+def _load_registry() -> Dict[str, Dict[str, Any]]:
+    if not REGISTRY_PATH.exists():
+        return {}
+    try:
+        return json.loads(REGISTRY_PATH.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+
+
+def _save_registry(reg: Dict[str, Dict[str, Any]]) -> None:
+    REGISTRY_PATH.write_text(json.dumps(reg, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def _safe_filename(name: str) -> str:
+    base = Path(name or "file").name
+    cleaned = re.sub(r"[^a-zA-Z0-9._\- ()]+", "_", base).strip()
+    return cleaned or "file"
+
+
+def _public_file_meta(entry: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "id": entry["id"],
+        "original_name": entry["original_name"],
+        "kind": entry["kind"],
+        "extension": entry["extension"],
+        "size_bytes": entry["size_bytes"],
+        "summary": entry["summary"],
+        "uploaded_at": entry["uploaded_at"],
+        "is_scanned": entry.get("is_scanned", False),
+    }
+
+
+class ChatMessage(BaseModel):
+    role: str
+    content: str
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(..., min_length=1, max_length=40000)
+    provider: str = "gemini"
+    model: Optional[str] = None
+    speed_mode: str = "fast"
+    web_search: bool = False
+    language: str = "en"
+    personality: str = "friendly"
+    custom_mode: str = "general"
+    create_kind: Optional[str] = None
+    file_ids: List[str] = Field(default_factory=list)
+    history: List[ChatMessage] = Field(default_factory=list)
+
+
+class MemoryRequest(BaseModel):
+    creator: Optional[str] = None
+    items: List[str] = Field(default_factory=list)
+
+
+class TTSRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=6000)
+    language: str = "en"
+
+
+class GenerateRequest(BaseModel):
+    kind: str
+    prompt: str = Field(..., min_length=1, max_length=20000)
+    provider: str = "gemini"
+    model: Optional[str] = None
+    language: str = "en"
+    file_ids: List[str] = Field(default_factory=list)
+
+
+def _run_generation(
+    kind: str,
+    prompt: str,
+    provider: str,
+    model: Optional[str],
+    language: str,
+    attached_files: List[Dict[str, Any]],
+    owner: Optional[str] = None,
+) -> Dict[str, Any]:
+    kind = (kind or "").strip().lower()
+    if kind == "chart":
+        doc_context, _ = select_relevant_context(attached_files, prompt, max_total_chars=30000)
+        spec_prompt = build_chart_spec_prompt(prompt)
+        res = generate_reply(
+            provider=provider,
+            model=model,
+            message=spec_prompt,
+            history=[],
+            doc_context=doc_context,
+            attached_files=attached_files,
+            speed_mode="fast",
+            web_search=False,
+            language="en",
+            personality="concise",
+        )
+        spec = extract_json_object(res["reply"])
+        title = str(spec.get("title") or "Chart").strip()
+        filename = f"{_safe_slug(spec.get('filename') or title, 'neuron_chart')}.png"
+        out_path = GENERATED_DIR / f"{unique_tag}_{filename}"
+        try:
+            create_chart_png(spec, out_path)
+        except Exception as e:
+            out_path.unlink(missing_ok=True)
+            raise ProviderError(f"Failed to render chart: {e}") from e
+        summary = str(spec.get("summary") or f"Generated chart: {title}").strip()
+        gen_file = register_generated_file(
+            kind="image",
+            title=title,
+            filename=filename,
+            stored_path=out_path,
+            summary=summary,
+            owner=owner,
+        )
+        log_event(owner or "system", "generate_chart", filename)
+        return {
+            "reply": f"📊 Yay! Here's your chart — **{title}**! 😊✨\n\n{summary}",
+            "file": gen_file,
+            "model": res["model"],
+            "provider": res["provider"],
+        }
+
+    if kind not in KIND_META:
+        raise HTTPException(status_code=400, detail=f"Unsupported creation type: {kind}")
+
+    lang = language if language in INDIAN_LANGUAGES else "en"
+    lang_label = INDIAN_LANGUAGES[lang]
+    unique_tag = uuid.uuid4().hex[:8]
+
+    if kind == "image":
+        slug = _safe_slug(prompt[:40], "neuron_image")
+        filename = f"{slug}.png"
+        out_path = GENERATED_DIR / f"{unique_tag}_{filename}"
+        try:
+            used_model, used_provider = create_image_file(prompt, out_path)
+        except Exception as e:
+            out_path.unlink(missing_ok=True)
+            raise ProviderError(str(e)) from e
+        gen_file = register_generated_file(
+            kind="image",
+            title=prompt[:60],
+            filename=filename,
+            stored_path=out_path,
+            summary=f"Created image for: {prompt[:80]}",
+            owner=owner,
+        )
+        log_event(owner or "system", "generate_image", filename)
+        return {
+            "reply": f"Yay! ✨ I created your image for **\"{prompt[:80]}\"**! You can preview it right here or click **Download** below. 😊",
+            "file": gen_file,
+            "model": used_model,
+            "provider": used_provider,
+        }
+
+    doc_context, _ = select_relevant_context(attached_files, prompt, max_total_chars=30000)
+    spec_prompt = build_spec_prompt(kind, prompt, lang_label)
+    res = generate_reply(
+        provider=provider,
+        model=model,
+        message=spec_prompt,
+        history=[],
+        doc_context=doc_context,
+        attached_files=attached_files,
+        speed_mode="fast",
+        web_search=False,
+        language="en",
+        personality="concise",
+    )
+
+    spec = extract_json_object(res["reply"])
+    title = str(spec.get("title") or prompt[:50]).strip()
+    ext = KIND_META[kind]["ext"]
+    filename = f"{_safe_slug(spec.get('filename') or title, 'neuron_' + kind)}{ext}"
+    out_path = GENERATED_DIR / f"{unique_tag}_{filename}"
+
+    try:
+        if kind == "pdf":
+            create_pdf_file(spec, out_path)
+        elif kind == "docx":
+            create_docx_file(spec, out_path)
+        elif kind == "xlsx":
+            create_xlsx_file(spec, out_path)
+        elif kind == "pptx":
+            create_pptx_file(spec, out_path)
+    except Exception as e:
+        out_path.unlink(missing_ok=True)
+        raise ProviderError(f"Failed to build {ext.upper()} file: {e}") from e
+
+    summary = str(spec.get("summary") or f"Created {KIND_META[kind]['label']}: {title}").strip()
+    gen_file = register_generated_file(
+        kind=kind,
+        title=title,
+        filename=filename,
+        stored_path=out_path,
+        summary=summary,
+        owner=owner,
+    )
+    log_event(owner or "system", f"generate_{kind}", filename)
+    emoji_map = {"pdf": "📕", "docx": "📘", "xlsx": "📊", "pptx": "📽️"}
+    reply = (
+        f"{emoji_map.get(kind, '📄')} Yay! Your **{KIND_META[kind]['label']}** — **{title}** — is ready! 😊✨\n\n"
+        f"{summary}\n\nClick **Download** on the card below to save `{filename}`!"
+    )
+    return {
+        "reply": reply,
+        "file": gen_file,
+        "model": res["model"],
+        "provider": res["provider"],
+    }
+
+
+class SettingsRequest(BaseModel):
+    GEMINI_API_KEY: Optional[str] = None
+    GEMINI_MODEL: Optional[str] = None
+    TAVILY_API_KEY: Optional[str] = None
+    CF_ACCOUNT_ID: Optional[str] = None
+    CF_API_TOKEN: Optional[str] = None
+    SARVAM_API_KEY: Optional[str] = None
+    SARVAM_SPEAKER: Optional[str] = None
+    SARVAM_PACE: Optional[str] = None
+    OLLAMA_BASE_URL: Optional[str] = None
+    OLLAMA_MODEL: Optional[str] = None
+    OPENAI_COMPAT_BASE_URL: Optional[str] = None
+    OPENAI_COMPAT_API_KEY: Optional[str] = None
+    OPENAI_COMPAT_MODEL: Optional[str] = None
+
+
+class AuthRegisterRequest(BaseModel):
+    username: str
+    password: str
+    display_name: Optional[str] = ""
+
+
+class AuthLoginRequest(BaseModel):
+    username: str
+    password: str
+
+
+class AdminUserUpdateRequest(BaseModel):
+    role: Optional[str] = None
+    disabled: Optional[bool] = None
+    new_password: Optional[str] = None
+    daily_limit: Optional[int] = None
+
+
+class AdminSignupModeRequest(BaseModel):
+    signup_open: bool
+
+
+class ReminderCreateRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=240)
+    due_at: int
+
+
+class ReminderUpdateRequest(BaseModel):
+    done: bool
+
+
+class ChatUpsertRequest(BaseModel):
+    title: str = "New Chat"
+    customTitle: bool = False
+    pinned: Optional[bool] = None
+    messages: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+def _check_user_quota(user: Dict[str, Any]) -> None:
+    if user.get("role") == "admin":
+        return
+    limit = db_get_user_daily_limit(user["username"])
+    if limit > 0:
+        used = db_get_usage_today(user["username"])
+        if used >= limit:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Daily message limit reached ({used}/{limit}). Ask the Admin to increase your quota!",
+            )
+
+
+def _set_session_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        key=SESSION_COOKIE_NAME,
+        value=token,
+        httponly=True,
+        samesite="lax",
+        max_age=SESSION_TTL_SECONDS,
+        path="/",
+    )
+
+
+@app.get("/")
+def serve_index() -> FileResponse:
+    return FileResponse(STATIC_DIR / "index.html")
+
+
+@app.get("/api/auth/me")
+def api_auth_me(request: Request) -> Dict[str, Any]:
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    user = get_session_user(token)
+    return {
+        "authenticated": bool(user),
+        "setup_required": not has_any_users(),
+        "signup_open": db_is_signup_open(),
+        "user": user,
+    }
+
+
+@app.post("/api/auth/register")
+def api_auth_register(payload: AuthRegisterRequest, response: Response) -> Dict[str, Any]:
+    try:
+        res = register_user(payload.username, payload.password, payload.display_name or "")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    _set_session_cookie(response, res["token"])
+    return {"user": res["user"]}
+
+
+@app.post("/api/auth/login")
+def api_auth_login(payload: AuthLoginRequest, response: Response) -> Dict[str, Any]:
+    try:
+        res = login_user(payload.username, payload.password)
+    except ValueError as e:
+        raise HTTPException(status_code=401, detail=str(e))
+    _set_session_cookie(response, res["token"])
+    return {"user": res["user"]}
+
+
+@app.post("/api/auth/logout")
+def api_auth_logout(request: Request, response: Response) -> Dict[str, Any]:
+    token = request.cookies.get(SESSION_COOKIE_NAME)
+    logout_token(token)
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return {"ok": True}
+
+
+@app.get("/api/admin/users")
+def api_admin_list_users(admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+    return {"users": list_all_users()}
+
+
+@app.get("/api/admin/db-stats")
+def api_admin_db_stats(admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+    return get_db_stats_and_logs(log_limit=25)
+
+
+@app.post("/api/admin/signup-mode")
+def api_admin_signup_mode(
+    payload: AdminSignupModeRequest,
+    admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    state = db_set_signup_open(payload.signup_open)
+    log_event(admin["username"], "signup_mode", f"open={state}")
+    return {"signup_open": state}
+
+
+@app.post("/api/admin/users")
+def api_admin_create_user(
+    payload: AuthRegisterRequest,
+    admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    try:
+        res = register_user(payload.username, payload.password, payload.display_name or "", admin_override=True)
+        log_event(admin["username"], "admin_create_user", f"target={res['user']['username']}")
+        return {"user": res["user"]}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/admin/db-backup")
+def api_admin_db_backup(admin: Dict[str, Any] = Depends(require_admin)) -> FileResponse:
+    ts = time.strftime("%Y%m%d_%H%M%S", time.localtime())
+    backup_path = DATA_DIR / f"neuron_backup_{ts}.db"
+    db_create_backup_file(backup_path)
+    log_event(admin["username"], "db_backup", backup_path.name)
+    return FileResponse(backup_path, media_type="application/octet-stream", filename=backup_path.name)
+
+
+@app.get("/api/reminders")
+def api_list_reminders(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    return {"reminders": db_list_reminders(user["username"])}
+
+
+@app.post("/api/reminders")
+def api_create_reminder(
+    payload: ReminderCreateRequest,
+    user: Dict[str, Any] = Depends(require_user),
+) -> Dict[str, Any]:
+    rem = db_add_reminder(user["username"], payload.text, payload.due_at)
+    log_event(user["username"], "create_reminder", payload.text[:60])
+    return {"reminder": rem}
+
+
+@app.patch("/api/reminders/{reminder_id}")
+def api_update_reminder(
+    reminder_id: int,
+    payload: ReminderUpdateRequest,
+    user: Dict[str, Any] = Depends(require_user),
+) -> Dict[str, Any]:
+    if not db_update_reminder(user["username"], reminder_id, payload.done):
+        raise HTTPException(status_code=404, detail="Reminder not found.")
+    return {"ok": True}
+
+
+@app.delete("/api/reminders/{reminder_id}")
+def api_delete_reminder(reminder_id: int, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    if not db_delete_reminder(user["username"], reminder_id):
+        raise HTTPException(status_code=404, detail="Reminder not found.")
+    return {"deleted": reminder_id}
+
+
+@app.get("/api/chats")
+def api_list_chats(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    return {"chats": db_list_chats(user["username"])}
+
+
+@app.put("/api/chats/{chat_id}")
+def api_upsert_chat(
+    chat_id: str,
+    payload: ChatUpsertRequest,
+    user: Dict[str, Any] = Depends(require_user),
+) -> Dict[str, Any]:
+    try:
+        saved = db_upsert_chat(
+            owner=user["username"],
+            chat_id=chat_id,
+            title=payload.title,
+            messages=payload.messages,
+            custom_title=payload.customTitle,
+            pinned=payload.pinned,
+        )
+        return {"chat": saved}
+    except PermissionError as e:
+        raise HTTPException(status_code=403, detail=str(e))
+
+
+@app.get("/api/chats/{chat_id}/export")
+def api_export_chat(
+    chat_id: str,
+    fmt: str = "md",
+    user: Dict[str, Any] = Depends(require_user),
+) -> Response:
+    chats = db_list_chats(user["username"])
+    chat = next((c for c in chats if c["id"] == chat_id), None)
+    if not chat:
+        raise HTTPException(status_code=404, detail="Chat not found.")
+
+    title = chat.get("title") or "NEURON AI Chat"
+    slug = _safe_slug(title, "neuron_chat")
+    if fmt == "pdf":
+        sections = []
+        for m in chat.get("messages") or []:
+            who = "You" if m.get("role") == "user" else "NEURON AI"
+            sections.append({"heading": who, "paragraphs": [str(m.get("content") or "")]})
+        out_path = GENERATED_DIR / f"export_{uuid.uuid4().hex[:8]}_{slug}.pdf"
+        create_pdf_file({"title": title, "subtitle": "Exported from NEURON AI", "sections": sections}, out_path)
+        return FileResponse(out_path, media_type="application/pdf", filename=f"{slug}.pdf")
+
+    lines = [f"# {title}", "", "*Exported from NEURON AI*", ""]
+    for m in chat.get("messages") or []:
+        who = "You" if m.get("role") == "user" else "NEURON AI"
+        lines.append(f"## {who}")
+        lines.append(str(m.get("content") or ""))
+        lines.append("")
+    md_bytes = "\n".join(lines).encode("utf-8")
+    return Response(
+        content=md_bytes,
+        media_type="text/markdown; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{slug}.md"'},
+    )
+
+
+@app.delete("/api/chats/{chat_id}")
+def api_delete_chat(chat_id: str, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    deleted = db_delete_chat(user["username"], chat_id, is_admin=(user.get("role") == "admin"))
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Chat not found.")
+    return {"deleted": chat_id}
+
+
+@app.patch("/api/admin/users/{username}")
+def api_admin_update_user(
+    username: str,
+    payload: AdminUserUpdateRequest,
+    admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    try:
+        updated = admin_update_user(
+            actor_username=admin["username"],
+            target_username=username,
+            role=payload.role,
+            disabled=payload.disabled,
+            new_password=payload.new_password,
+            daily_limit=payload.daily_limit,
+        )
+        return {"user": updated}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.delete("/api/admin/users/{username}")
+def api_admin_delete_user(
+    username: str,
+    admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    try:
+        admin_delete_user(admin["username"], username)
+        return {"deleted": username}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/status")
+def api_status(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    return _user_safe_status(user)
+
+
+@app.post("/api/settings")
+def api_update_settings(
+    payload: SettingsRequest,
+    admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    updates = {k: v for k, v in payload.model_dump().items() if v is not None}
+    return update_settings(updates)
+
+
+@app.get("/api/languages")
+def api_languages() -> Dict[str, Any]:
+    return {
+        "languages": [{"code": code, "label": label} for code, label in INDIAN_LANGUAGES.items()]
+    }
+
+
+@app.get("/api/voices")
+def api_voices() -> Dict[str, Any]:
+    return {
+        "sarvam_speakers": [
+            {"id": sid, "label": label} for sid, label in SARVAM_FEMALE_SPEAKERS.items()
+        ],
+        "edge_voices": [
+            {"code": code, "voice_id": vid, "label": label}
+            for code, (vid, label) in INDIAN_FEMALE_VOICES.items()
+        ],
+    }
+
+
+@app.post("/api/tts")
+async def api_tts(payload: TTSRequest, user: Dict[str, Any] = Depends(require_user)) -> Response:
+    lang = payload.language if payload.language in INDIAN_LANGUAGES else "en"
+    audio_bytes, media_type, engine = await synthesize_speech_bytes(payload.text, lang)
+    if not audio_bytes:
+        raise HTTPException(status_code=500, detail="Could not synthesize speech audio.")
+    return Response(
+        content=audio_bytes,
+        media_type=media_type,
+        headers={"Cache-Control": "no-store", "X-Neuron-Voice": engine},
+    )
+
+
+@app.get("/api/memory")
+def api_get_memory(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    return _load_memory(user["username"], is_admin=(user.get("role") == "admin"))
+
+
+@app.post("/api/memory")
+def api_save_memory(payload: MemoryRequest, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    is_admin = user.get("role") == "admin"
+    return _save_memory(
+        {"creator": payload.creator if is_admin else None, "items": payload.items},
+        username=user["username"],
+        is_admin=is_admin,
+    )
+
+
+@app.get("/api/models")
+def api_list_models(provider: str = "gemini", user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    try:
+        return list_models(provider)
+    except ProviderError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.get("/api/files")
+def api_list_files(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    items = db_list_files(owner=user["username"], is_admin=(user.get("role") == "admin"))
+    return {"files": [_public_file_meta(x) for x in items]}
+
+
+@app.post("/api/upload")
+async def api_upload_file(file: UploadFile = File(...), user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    original_name = _safe_filename(file.filename or "upload")
+    ext = Path(original_name).suffix.lower()
+    if ext not in SUPPORTED_EXTENSIONS:
+        supported = ", ".join(sorted(SUPPORTED_EXTENSIONS))
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported file type '{ext}'. Supported types: {supported}",
+        )
+
+    content = await file.read()
+    if len(content) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=400, detail="File exceeds 25 MB limit.")
+    if not content:
+        raise HTTPException(status_code=400, detail="Uploaded file is empty.")
+
+    file_id = uuid.uuid4().hex[:12]
+    stored_path = UPLOADS_DIR / f"{file_id}{ext}"
+    stored_path.write_bytes(content)
+
+    try:
+        parsed = parse_file(stored_path, original_name)
+    except Exception as e:
+        stored_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=f"Could not read '{original_name}': {e}")
+
+    entry: Dict[str, Any] = {
+        "id": file_id,
+        "owner": user["username"],
+        "original_name": original_name,
+        "stored_path": str(stored_path),
+        "size_bytes": len(content),
+        "uploaded_at": int(time.time()),
+        **parsed,
+    }
+
+    db_insert_file(entry)
+    log_event(user["username"], "upload_file", original_name)
+    return {"file": _public_file_meta(entry), "preview": entry.get("preview", "")}
+
+
+@app.get("/api/files/{file_id}/preview")
+def api_preview_file(file_id: str, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    entry = db_get_file(file_id)
+    if not entry or not _can_access_entry(entry, user):
+        raise HTTPException(status_code=404, detail="File not found.")
+    return {
+        "file": _public_file_meta(entry),
+        "preview": entry.get("preview", ""),
+    }
+
+
+@app.get("/api/files/{file_id}/raw")
+def api_raw_image(file_id: str, user: Dict[str, Any] = Depends(require_user)) -> FileResponse:
+    entry = db_get_file(file_id)
+    if not entry or not _can_access_entry(entry, user) or entry.get("kind") != "image":
+        raise HTTPException(status_code=404, detail="Image not found.")
+    p = Path(entry["stored_path"])
+    if not p.exists():
+        raise HTTPException(status_code=404, detail="Image file missing on disk.")
+    return FileResponse(p, media_type=entry.get("mime_type", "image/png"))
+
+
+@app.delete("/api/files/{file_id}")
+def api_delete_file(file_id: str, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    entry = db_get_file(file_id)
+    if not entry or not _can_access_entry(entry, user):
+        raise HTTPException(status_code=404, detail="File not found.")
+    db_delete_file(file_id)
+    Path(entry["stored_path"]).unlink(missing_ok=True)
+    log_event(user["username"], "delete_file", entry["original_name"])
+    return {"deleted": file_id}
+
+
+@app.post("/api/chat")
+def api_chat(payload: ChatRequest, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+
+    attached_files: List[Dict[str, Any]] = []
+    for fid in payload.file_ids:
+        entry = db_get_file(fid)
+        if entry and _can_access_entry(entry, user):
+            attached_files.append(entry)
+
+    doc_context, sources = select_relevant_context(attached_files, payload.message)
+    for f in attached_files:
+        if f.get("kind") == "image":
+            sources.append(f"{f['original_name']} · Image")
+        elif f.get("kind") == "pdf" and f.get("is_scanned") and payload.provider == "gemini":
+            sources.append(f"{f['original_name']} · Scanned PDF Vision")
+
+    web_context = ""
+    web_sources: List[Dict[str, str]] = []
+    if payload.web_search and get_settings().get("TAVILY_API_KEY") and not should_skip_web_search(payload.message, has_files=bool(attached_files)):
+        web_context, web_sources = tavily_search(payload.message)
+
+    lang = payload.language if payload.language in INDIAN_LANGUAGES else "en"
+    vibe = payload.personality if payload.personality in {"friendly", "romantic", "professional", "concise"} else "friendly"
+    cmode = payload.custom_mode if payload.custom_mode in CUSTOM_MODES else "general"
+    mem_text = _memory_prompt_text(user)
+    try:
+        result = generate_reply(
+            provider=payload.provider,
+            model=payload.model,
+            message=payload.message,
+            history=[m.model_dump() for m in payload.history],
+            doc_context=doc_context,
+            attached_files=attached_files,
+            speed_mode=payload.speed_mode,
+            web_search=payload.web_search,
+            web_context=web_context,
+            language=lang,
+            personality=vibe,
+            custom_mode=cmode,
+            memory_text=mem_text,
+        )
+    except ProviderError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Unexpected error: {e}")
+
+    merged_web = web_sources or result.get("web_sources", [])
+    elapsed_ms = int((time.perf_counter() - t0) * 1000)
+    return {
+        "reply": result["reply"],
+        "provider": result["provider"],
+        "model": result["model"],
+        "sources": list(dict.fromkeys(sources)),
+        "web_sources": merged_web[:6],
+        "elapsed_ms": elapsed_ms,
+    }
+
+
+@app.get("/api/generated")
+def api_list_generated(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    items = db_list_generated(owner=user["username"], is_admin=(user.get("role") == "admin"))
+    return {"files": [{k: v for k, v in x.items() if k != "stored_path"} for x in items]}
+
+
+@app.post("/api/generate")
+def api_generate(payload: GenerateRequest, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    t0 = time.perf_counter()
+    attached_files = []
+    for fid in payload.file_ids:
+        entry = db_get_file(fid)
+        if entry and _can_access_entry(entry, user):
+            attached_files.append(entry)
+    try:
+        result = _run_generation(
+            kind=payload.kind,
+            prompt=payload.prompt,
+            provider=payload.provider,
+            model=payload.model,
+            language=payload.language,
+            attached_files=attached_files,
+            owner=user["username"],
+        )
+    except ProviderError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Generation failed: {e}")
+    result["elapsed_ms"] = int((time.perf_counter() - t0) * 1000)
+    return result
+
+
+@app.get("/api/generated/{gen_id}/download")
+def api_download_generated(gen_id: str, user: Dict[str, Any] = Depends(require_user)) -> FileResponse:
+    entry = db_get_generated(gen_id)
+    if not entry or not _can_access_entry(entry, user):
+        raise HTTPException(status_code=404, detail="Generated file not found.")
+    p = Path(entry["stored_path"])
+    if not p.exists():
+        raise HTTPException(status_code=404, detail="File missing on disk.")
+    return FileResponse(p, media_type=entry["mime_type"], filename=entry["filename"])
+
+
+@app.get("/api/generated/{gen_id}/view")
+def api_view_generated(gen_id: str, user: Dict[str, Any] = Depends(require_user)) -> FileResponse:
+    entry = db_get_generated(gen_id)
+    if not entry or not _can_access_entry(entry, user):
+        raise HTTPException(status_code=404, detail="Generated file not found.")
+    p = Path(entry["stored_path"])
+    if not p.exists():
+        raise HTTPException(status_code=404, detail="File missing on disk.")
+    return FileResponse(p, media_type=entry["mime_type"])
+
+
+@app.delete("/api/generated/{gen_id}")
+def api_delete_generated(gen_id: str, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    entry = db_get_generated(gen_id)
+    if not entry or not _can_access_entry(entry, user):
+        raise HTTPException(status_code=404, detail="Generated file not found.")
+    db_delete_generated(gen_id)
+    Path(entry["stored_path"]).unlink(missing_ok=True)
+    log_event(user["username"], "delete_generated", entry["filename"])
+    return {"deleted": gen_id}
+
+
+@app.post("/api/chat/stream")
+def api_chat_stream(payload: ChatRequest, user: Dict[str, Any] = Depends(require_user)) -> StreamingResponse:
+    _check_user_quota(user)
+    db_record_usage(user["username"], "chat")
+
+    attached_files: List[Dict[str, Any]] = []
+    for fid in payload.file_ids:
+        entry = db_get_file(fid)
+        if entry and _can_access_entry(entry, user):
+            attached_files.append(entry)
+
+    # Smart Auto-Memory & Natural Reminders
+    auto_mem_fact = extract_auto_memory(payload.message)
+    saved_mem_note = ""
+    if auto_mem_fact and db_add_memory(user["username"], auto_mem_fact):
+        saved_mem_note = auto_mem_fact
+        log_event(user["username"], "auto_memory", auto_mem_fact[:80])
+
+    reminder_info = extract_reminder_intent(payload.message)
+    if reminder_info:
+        r_text, r_due = reminder_info
+        rem = db_add_reminder(user["username"], r_text, r_due)
+        due_str = time.strftime("%I:%M %p, %d %b", time.localtime(r_due))
+
+        def rem_event():
+            reply = f"⏰ Got it! I’ve set a reminder for **{due_str}**:\n\n> **{r_text}**\n\nI’ll notify you right here inside NEURON AI when it’s time! 😊"
+            yield json.dumps({"type": "reminder", "reminder": rem}, ensure_ascii=False) + "\n"
+            yield json.dumps({"type": "chunk", "text": reply}, ensure_ascii=False) + "\n"
+            yield json.dumps({"type": "done", "provider": "neuron", "model": "reminders", "sources": [], "web_sources": [], "ttft_ms": 5, "elapsed_ms": 5}, ensure_ascii=False) + "\n"
+
+        return StreamingResponse(rem_event(), media_type="application/x-ndjson", headers={"Cache-Control": "no-cache"})
+
+    create_kind = payload.create_kind if payload.create_kind in (set(KIND_META) | {"chart"}) else (
+        "chart" if detect_chart_intent(payload.message) else detect_creation_intent(payload.message)
+    )
+    if create_kind:
+        def gen_event():
+            t0 = time.perf_counter()
+            try:
+                result = _run_generation(
+                    kind=create_kind,
+                    prompt=payload.message,
+                    provider=payload.provider,
+                    model=payload.model,
+                    language=payload.language,
+                    attached_files=attached_files,
+                    owner=user["username"],
+                )
+                elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                yield json.dumps({"type": "generated", "file": result["file"]}, ensure_ascii=False) + "\n"
+                yield json.dumps({"type": "chunk", "text": result["reply"]}, ensure_ascii=False) + "\n"
+                yield json.dumps(
+                    {
+                        "type": "done",
+                        "provider": result["provider"],
+                        "model": result["model"],
+                        "sources": [],
+                        "web_sources": [],
+                        "ttft_ms": elapsed_ms,
+                        "elapsed_ms": elapsed_ms,
+                    },
+                    ensure_ascii=False,
+                ) + "\n"
+            except Exception as e:
+                yield json.dumps({"type": "error", "detail": str(e)}, ensure_ascii=False) + "\n"
+
+        return StreamingResponse(
+            gen_event(),
+            media_type="application/x-ndjson",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    doc_context, sources = select_relevant_context(attached_files, payload.message)
+    for f in attached_files:
+        if f.get("kind") == "image":
+            sources.append(f"{f['original_name']} · Image")
+        elif f.get("kind") == "pdf" and f.get("is_scanned") and payload.provider == "gemini":
+            sources.append(f"{f['original_name']} · Scanned PDF Vision")
+    deduped_sources = list(dict.fromkeys(sources))
+
+    def event_gen():
+        t0 = time.perf_counter()
+        ttft_ms: Optional[int] = None
+        used_model = payload.model or "auto"
+        used_provider = payload.provider
+        web_sources: List[Dict[str, str]] = []
+        web_context = ""
+
+        # URL & YouTube Summarizer (SSRF-safe!)
+        pasted_urls = extract_urls(payload.message, limit=2)
+        if pasted_urls:
+            url_ctx, url_sources = fetch_url_context(pasted_urls)
+            if url_ctx:
+                web_context = (web_context + "\n\n" + url_ctx).strip()
+                web_sources.extend(url_sources)
+
+        if not pasted_urls and payload.web_search and get_settings().get("TAVILY_API_KEY") and not should_skip_web_search(payload.message, has_files=bool(attached_files)):
+            t_ctx, t_sources = tavily_search(payload.message)
+            if t_ctx:
+                web_context = (web_context + "\n\n" + t_ctx).strip()
+                web_sources.extend(t_sources)
+
+        if saved_mem_note:
+            yield json.dumps({"type": "auto_memory", "fact": saved_mem_note}, ensure_ascii=False) + "\n"
+
+        lang = payload.language if payload.language in INDIAN_LANGUAGES else "en"
+        vibe = payload.personality if payload.personality in {"friendly", "romantic", "professional", "concise"} else "friendly"
+        cmode = payload.custom_mode if payload.custom_mode in CUSTOM_MODES else "general"
+        mem_text = _memory_prompt_text(user)
+        try:
+            for ev in stream_reply(
+                provider=payload.provider,
+                model=payload.model,
+                message=payload.message,
+                history=[m.model_dump() for m in payload.history],
+                doc_context=doc_context,
+                attached_files=attached_files,
+                speed_mode=payload.speed_mode,
+                web_search=payload.web_search,
+                web_context=web_context,
+                language=lang,
+                personality=vibe,
+                custom_mode=cmode,
+                memory_text=mem_text,
+            ):
+                if ev.get("model"):
+                    used_model = ev["model"]
+                if ev.get("provider"):
+                    used_provider = ev["provider"]
+                if ev.get("type") == "web_sources":
+                    web_sources.extend(ev.get("web_sources") or [])
+                    continue
+                if ttft_ms is None:
+                    ttft_ms = int((time.perf_counter() - t0) * 1000)
+                yield json.dumps({"type": "chunk", "text": ev.get("text", "")}, ensure_ascii=False) + "\n"
+
+            elapsed_ms = int((time.perf_counter() - t0) * 1000)
+            yield json.dumps(
+                {
+                    "type": "done",
+                    "provider": used_provider,
+                    "model": used_model,
+                    "sources": deduped_sources,
+                    "web_sources": web_sources[:6],
+                    "ttft_ms": ttft_ms or elapsed_ms,
+                    "elapsed_ms": elapsed_ms,
+                },
+                ensure_ascii=False,
+            ) + "\n"
+        except ProviderError as e:
+            yield json.dumps({"type": "error", "detail": str(e)}, ensure_ascii=False) + "\n"
+        except Exception as e:
+            yield json.dumps({"type": "error", "detail": f"Unexpected error: {e}"}, ensure_ascii=False) + "\n"
+
+    return StreamingResponse(
+        event_gen(),
+        media_type="application/x-ndjson",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

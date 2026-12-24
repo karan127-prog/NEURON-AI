@@ -1,0 +1,2065 @@
+(() => {
+  const OLD_STORAGE_KEY = "neuron_ai_chat_v1";
+  const CHATS_KEY = "neuron_ai_chats_v2";
+  const ACTIVE_CHAT_KEY = "neuron_ai_active_chat_v2";
+  const THEME_KEY = "neuron_ai_theme_v1";
+  const LANG_KEY = "neuron_ai_lang_v1";
+  const VIBE_KEY = "neuron_ai_vibe_v1";
+  const MODE_KEY = "neuron_ai_mode_v1";
+  const AUTO_SPEAK_KEY = "neuron_ai_autospeak_v1";
+
+  const SPEECH_LOCALES = {
+    en: "en-IN",
+    hinglish: "hi-IN",
+    hi: "hi-IN",
+    bn: "bn-IN",
+    te: "te-IN",
+    mr: "mr-IN",
+    ta: "ta-IN",
+    ur: "ur-IN",
+    gu: "gu-IN",
+    kn: "kn-IN",
+    ml: "ml-IN",
+    or: "or-IN",
+    pa: "pa-IN",
+    as: "as-IN",
+    ne: "ne-NP",
+    sa: "hi-IN",
+  };
+
+  const state = {
+    user: null,
+    authMode: "login",
+    setupRequired: false,
+    provider: "gemini",
+    model: "auto",
+    speedMode: "fast",
+    webSearch: false,
+    language: "en",
+    personality: "friendly",
+    customMode: "general",
+    createKind: null,
+    languages: [{ code: "en", label: "English" }],
+    status: null,
+    files: [],
+    selectedFileIds: new Set(),
+    chats: [],
+    activeChatId: null,
+    messages: [],
+    memory: { creator: "Karan Kumar", items: [] },
+    busy: false,
+    abortCtrl: null,
+    recognition: null,
+    isListening: false,
+    speakingMsgIdx: null,
+    audioEl: null,
+    audioUrl: null,
+    autoSpeak: false,
+    signupOpen: true,
+    chatFilter: "",
+    reminders: [],
+    shownReminderIds: new Set(),
+    inVoiceCall: false,
+    voiceMuted: false,
+    callRec: null,
+  };
+
+  const els = {
+    providerSelect: document.getElementById("provider-select"),
+    modelSelect: document.getElementById("model-select"),
+    languageSelect: document.getElementById("language-select"),
+    autoSpeakToggle: document.getElementById("auto-speak-toggle"),
+    personalitySelect: document.getElementById("personality-select"),
+    modeSelect: document.getElementById("mode-select"),
+    webSearchToggle: document.getElementById("web-search-toggle"),
+    webSearchLabel: document.getElementById("web-search-label"),
+    refreshModelsBtn: document.getElementById("refresh-models-btn"),
+    privacyBadge: document.getElementById("privacy-badge"),
+    privacyText: document.getElementById("privacy-text"),
+    activeBrainPill: document.getElementById("active-brain-pill"),
+    attachedCountPill: document.getElementById("attached-count-pill"),
+    setupBanner: document.getElementById("setup-banner"),
+    bannerSettingsBtn: document.getElementById("banner-settings-btn"),
+    chatHistoryList: document.getElementById("chat-history-list"),
+    chatSearchInput: document.getElementById("chat-search-input"),
+    chatsCount: document.getElementById("chats-count"),
+    exportMdBtn: document.getElementById("export-md-btn"),
+    exportPdfBtn: document.getElementById("export-pdf-btn"),
+    reminderToast: document.getElementById("reminder-toast"),
+    reminderToastText: document.getElementById("reminder-toast-text"),
+    reminderToastClose: document.getElementById("reminder-toast-close"),
+    remTextInput: document.getElementById("rem-text-input"),
+    remTimeInput: document.getElementById("rem-time-input"),
+    remAddBtn: document.getElementById("rem-add-btn"),
+    remList: document.getElementById("rem-list"),
+    voiceCallBtn: document.getElementById("voice-call-btn"),
+    voiceCallOverlay: document.getElementById("voice-call-overlay"),
+    voiceOrb: document.getElementById("voice-orb"),
+    voiceCallStatus: document.getElementById("voice-call-status"),
+    voiceCallTranscript: document.getElementById("voice-call-transcript"),
+    voiceMuteBtn: document.getElementById("voice-mute-btn"),
+    voiceEndBtn: document.getElementById("voice-end-btn"),
+    adminSignupToggle: document.getElementById("admin-signup-toggle"),
+    adminNewUser: document.getElementById("admin-new-user"),
+    adminNewPass: document.getElementById("admin-new-pass"),
+    adminNewName: document.getElementById("admin-new-name"),
+    adminCreateUserBtn: document.getElementById("admin-create-user-btn"),
+    fileList: document.getElementById("file-list"),
+    sidebarUploadBtn: document.getElementById("sidebar-upload-btn"),
+    attachBtn: document.getElementById("attach-btn"),
+    micBtn: document.getElementById("mic-btn"),
+    createMenuBtn: document.getElementById("create-menu-btn"),
+    createMenu: document.getElementById("create-menu"),
+    openFilesBtn: document.getElementById("open-files-btn"),
+    fileInput: document.getElementById("file-input"),
+    attachedChips: document.getElementById("attached-chips"),
+    uploadStatus: document.getElementById("upload-status"),
+    welcomeView: document.getElementById("welcome-view"),
+    messagesList: document.getElementById("messages-list"),
+    chatScroll: document.getElementById("chat-scroll"),
+    chatInput: document.getElementById("chat-input"),
+    sendBtn: document.getElementById("send-btn"),
+    stopBtn: document.getElementById("stop-btn"),
+    newChatBtn: document.getElementById("new-chat-btn"),
+    clearChatBtn: document.getElementById("clear-chat-btn"),
+    themeBtn: document.getElementById("theme-btn"),
+    memCreator: document.getElementById("mem-creator"),
+    memNewInput: document.getElementById("mem-new-input"),
+    memAddBtn: document.getElementById("mem-add-btn"),
+    memList: document.getElementById("mem-list"),
+    memFeedback: document.getElementById("mem-feedback"),
+    saveMemoryBtn: document.getElementById("save-memory-btn"),
+    settingsBtn: document.getElementById("settings-btn"),
+    settingsModal: document.getElementById("settings-modal"),
+    saveSettingsBtn: document.getElementById("save-settings-btn"),
+    settingsFeedback: document.getElementById("settings-feedback"),
+    cfgGeminiKey: document.getElementById("cfg-gemini-key"),
+    cfgGeminiPreview: document.getElementById("cfg-gemini-preview"),
+    cfgGeminiModel: document.getElementById("cfg-gemini-model"),
+    cfgTavilyKey: document.getElementById("cfg-tavily-key"),
+    cfgTavilyPreview: document.getElementById("cfg-tavily-preview"),
+    cfgCfAccount: document.getElementById("cfg-cf-account"),
+    cfgCfToken: document.getElementById("cfg-cf-token"),
+    cfgCfPreview: document.getElementById("cfg-cf-preview"),
+    cfgSarvamKey: document.getElementById("cfg-sarvam-key"),
+    cfgSarvamSpeaker: document.getElementById("cfg-sarvam-speaker"),
+    cfgSarvamPace: document.getElementById("cfg-sarvam-pace"),
+    cfgSarvamPreview: document.getElementById("cfg-sarvam-preview"),
+    cfgOllamaUrl: document.getElementById("cfg-ollama-url"),
+    cfgOllamaModel: document.getElementById("cfg-ollama-model"),
+    cfgCompatUrl: document.getElementById("cfg-compat-url"),
+    cfgCompatKey: document.getElementById("cfg-compat-key"),
+    cfgCompatPreview: document.getElementById("cfg-compat-preview"),
+    cfgCompatModel: document.getElementById("cfg-compat-model"),
+    previewModal: document.getElementById("preview-modal"),
+    previewTitle: document.getElementById("preview-title"),
+    previewBody: document.getElementById("preview-body"),
+    dropOverlay: document.getElementById("drop-overlay"),
+    authScreen: document.getElementById("auth-screen"),
+    authTitle: document.getElementById("auth-title"),
+    authSubtitle: document.getElementById("auth-subtitle"),
+    authTabs: document.getElementById("auth-tabs"),
+    authTabLogin: document.getElementById("auth-tab-login"),
+    authTabSignup: document.getElementById("auth-tab-signup"),
+    authForm: document.getElementById("auth-form"),
+    authNameGroup: document.getElementById("auth-name-group"),
+    authDisplayName: document.getElementById("auth-display-name"),
+    authUsername: document.getElementById("auth-username"),
+    authPassword: document.getElementById("auth-password"),
+    authError: document.getElementById("auth-error"),
+    authSubmitBtn: document.getElementById("auth-submit-btn"),
+    userAvatar: document.getElementById("user-avatar"),
+    userDisplayName: document.getElementById("user-display-name"),
+    userRoleBadge: document.getElementById("user-role-badge"),
+    logoutBtn: document.getElementById("logout-btn"),
+    adminRefreshBtn: document.getElementById("admin-refresh-btn"),
+    adminUsersList: document.getElementById("admin-users-list"),
+    adminFeedback: document.getElementById("admin-feedback"),
+    dbSizePill: document.getElementById("db-size-pill"),
+    dbSecurityInfo: document.getElementById("db-security-info"),
+    dbCountsGrid: document.getElementById("db-counts-grid"),
+    adminAuditList: document.getElementById("admin-audit-list"),
+  };
+
+  function uid() {
+    return "c_" + Date.now().toString(36) + "_" + Math.random().toString(36).slice(2, 7);
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function stripMarkdownForSpeech(md) {
+    return String(md || "")
+      .replace(/```[\s\S]*?```/g, " Code snippet omitted. ")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/[#*_>`~]+/g, " ")
+      .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+      .replace(/\s+/g, " ")
+      .trim();
+  }
+
+  function renderMarkdown(md) {
+    if (!md) return "";
+    const codeBlocks = [];
+    let text = String(md).replace(/\r\n/g, "\n");
+
+    text = text.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
+      const idx = codeBlocks.length;
+      const safeCode = escapeHtml(code.replace(/\n$/, ""));
+      const label = lang ? `data-lang="${escapeHtml(lang)}"` : "";
+      codeBlocks.push(
+        `<pre><button class="copy-code-btn" type="button">Copy</button><code ${label}>${safeCode}</code></pre>`
+      );
+      return `@@CODEBLOCK_${idx}@@`;
+    });
+
+    text = escapeHtml(text);
+
+    const inline = (s) =>
+      s
+        .replace(/`([^`]+)`/g, "<code>$1</code>")
+        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+        .replace(/(^|[^*])\*([^*]+)\*/g, "$1<em>$2</em>");
+
+    const lines = text.split("\n");
+    const out = [];
+    let i = 0;
+
+    while (i < lines.length) {
+      const line = lines[i];
+
+      if (/^@@CODEBLOCK_\d+@@$/.test(line.trim())) {
+        const idx = Number(line.trim().match(/\d+/)[0]);
+        out.push(codeBlocks[idx]);
+        i++;
+        continue;
+      }
+
+      if (!line.trim()) {
+        i++;
+        continue;
+      }
+
+      const hm = line.match(/^(#{1,3})\s+(.*)$/);
+      if (hm) {
+        const lvl = hm[1].length;
+        out.push(`<h${lvl}>${inline(hm[2])}</h${lvl}>`);
+        i++;
+        continue;
+      }
+
+      if (line.startsWith("&gt; ")) {
+        const q = [];
+        while (i < lines.length && lines[i].startsWith("&gt; ")) {
+          q.push(inline(lines[i].slice(5)));
+          i++;
+        }
+        out.push(`<blockquote>${q.join("<br>")}</blockquote>`);
+        continue;
+      }
+
+      if (
+        line.includes("|") &&
+        i + 1 < lines.length &&
+        /^\s*\|?\s*[:\-]+\s*(\|\s*[:\-]+\s*)+\|?\s*$/.test(lines[i + 1])
+      ) {
+        const parseRow = (r) =>
+          r
+            .trim()
+            .replace(/^\||\|$/g, "")
+            .split("|")
+            .map((c) => inline(c.trim()));
+        const headers = parseRow(line);
+        i += 2;
+        const rows = [];
+        while (i < lines.length && lines[i].includes("|") && lines[i].trim() !== "") {
+          rows.push(parseRow(lines[i]));
+          i++;
+        }
+        out.push(
+          "<table><thead><tr>" +
+            headers.map((h) => `<th>${h}</th>`).join("") +
+            "</tr></thead><tbody>" +
+            rows.map((r) => "<tr>" + r.map((c) => `<td>${c}</td>`).join("") + "</tr>").join("") +
+            "</tbody></table>"
+        );
+        continue;
+      }
+
+      if (/^\s*[-*]\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+          items.push(`<li>${inline(lines[i].replace(/^\s*[-*]\s+/, ""))}</li>`);
+          i++;
+        }
+        out.push(`<ul>${items.join("")}</ul>`);
+        continue;
+      }
+
+      if (/^\s*\d+\.\s+/.test(line)) {
+        const items = [];
+        while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+          items.push(`<li>${inline(lines[i].replace(/^\s*\d+\.\s+/, ""))}</li>`);
+          i++;
+        }
+        out.push(`<ol>${items.join("")}</ol>`);
+        continue;
+      }
+
+      const pLines = [];
+      while (
+        i < lines.length &&
+        lines[i].trim() !== "" &&
+        !/^(#{1,3})\s+/.test(lines[i]) &&
+        !/^\s*[-*]\s+/.test(lines[i]) &&
+        !/^\s*\d+\.\s+/.test(lines[i]) &&
+        !lines[i].startsWith("&gt; ") &&
+        !/^@@CODEBLOCK_\d+@@$/.test(lines[i].trim())
+      ) {
+        pLines.push(inline(lines[i]));
+        i++;
+      }
+      out.push(`<p>${pLines.join("<br>")}</p>`);
+    }
+
+    return out.join("\n").replace(/@@CODEBLOCK_(\d+)@@/g, (_, idx) => codeBlocks[Number(idx)] || "");
+  }
+
+  function fileIcon(kind) {
+    if (kind === "image") return "🖼️";
+    if (kind === "pdf") return "📕";
+    if (kind === "docx") return "📘";
+    if (kind === "spreadsheet") return "📊";
+    return "📄";
+  }
+
+  function formatBytes(b) {
+    if (b < 1024) return `${b} B`;
+    if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+    return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Multi-Chat History Persistence
+  // ---------------------------------------------------------------------------
+  function chatsKey() {
+    return state.user ? `${CHATS_KEY}_${state.user.username}` : CHATS_KEY;
+  }
+
+  function activeChatKey() {
+    return state.user ? `${ACTIVE_CHAT_KEY}_${state.user.username}` : ACTIVE_CHAT_KEY;
+  }
+
+  function saveChats() {
+    try {
+      localStorage.setItem(chatsKey(), JSON.stringify(state.chats.slice(0, 40)));
+      if (state.activeChatId) localStorage.setItem(activeChatKey(), state.activeChatId);
+    } catch {}
+  }
+
+  function deriveChatTitle(msgs) {
+    const firstUser = (msgs || []).find((m) => m.role === "user" && m.content);
+    if (!firstUser) return "New Chat";
+    const t = firstUser.content.replace(/\s+/g, " ").trim();
+    return t.length > 36 ? t.slice(0, 36) + "…" : t;
+  }
+
+  async function syncChatToServer(chat) {
+    if (!state.user || !chat || !chat.id) return;
+    try {
+      await fetch(`/api/chats/${encodeURIComponent(chat.id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: chat.title || "New Chat",
+          customTitle: Boolean(chat.customTitle),
+          pinned: Boolean(chat.pinned),
+          messages: (chat.messages || []).filter((m) => !m.streaming).slice(-80),
+        }),
+      });
+    } catch {}
+  }
+
+  function syncActiveChat() {
+    if (!state.messages.length) return;
+    let chat;
+    if (!state.activeChatId) {
+      state.activeChatId = uid();
+      chat = {
+        id: state.activeChatId,
+        title: deriveChatTitle(state.messages),
+        updatedAt: Date.now(),
+        messages: state.messages.slice(-80),
+      };
+      state.chats.unshift(chat);
+    } else {
+      chat = state.chats.find((c) => c.id === state.activeChatId);
+      if (!chat) {
+        chat = {
+          id: state.activeChatId,
+          title: deriveChatTitle(state.messages),
+          updatedAt: Date.now(),
+          messages: [],
+        };
+        state.chats.unshift(chat);
+      }
+      if (!chat.customTitle) chat.title = deriveChatTitle(state.messages);
+      chat.messages = state.messages.slice(-80);
+      chat.updatedAt = Date.now();
+      state.chats = [chat, ...state.chats.filter((c) => c.id !== chat.id)];
+    }
+    saveChats();
+    renderChatHistory();
+    syncChatToServer(chat);
+  }
+
+  async function loadChatsFromServer() {
+    state.chats = [];
+    state.activeChatId = null;
+    state.messages = [];
+    if (!state.user) return;
+    try {
+      const res = await fetch("/api/chats");
+      if (res.ok) {
+        const data = await res.json();
+        state.chats = data.chats || [];
+      }
+    } catch {}
+
+    // One-time migration from browser localStorage into encrypted SQLite DB
+    if (!state.chats.length) {
+      let legacy = [];
+      try {
+        legacy = JSON.parse(localStorage.getItem(chatsKey()) || "[]") || [];
+        if (!legacy.length && state.user.role === "admin") {
+          legacy = JSON.parse(localStorage.getItem(CHATS_KEY) || "[]") || [];
+        }
+        if (!legacy.length && state.user.role === "admin") {
+          const oldMsgs = JSON.parse(localStorage.getItem(OLD_STORAGE_KEY) || "[]") || [];
+          if (oldMsgs.length) {
+            legacy = [{ id: uid(), title: deriveChatTitle(oldMsgs), updatedAt: Date.now(), messages: oldMsgs }];
+          }
+        }
+      } catch {}
+      if (legacy.length) {
+        state.chats = legacy;
+        for (const ch of legacy.slice(0, 20)) {
+          await syncChatToServer(ch);
+        }
+      }
+    }
+
+    const activeId = localStorage.getItem(activeChatKey());
+    const active = state.chats.find((c) => c.id === activeId) || state.chats[0];
+    if (active) {
+      state.activeChatId = active.id;
+      state.messages = [...(active.messages || [])];
+    }
+    saveChats();
+  }
+
+  function renderChatHistory() {
+    const q = (state.chatFilter || "").trim().toLowerCase();
+    const sorted = [...state.chats].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
+    const filtered = q
+      ? sorted.filter(
+          (c) =>
+            (c.title || "").toLowerCase().includes(q) ||
+            (c.messages || []).some((m) => (m.content || "").toLowerCase().includes(q))
+        )
+      : sorted;
+
+    els.chatsCount.textContent = String(state.chats.length);
+    if (!filtered.length) {
+      els.chatHistoryList.innerHTML = `<div class="empty-history">${q ? "No matching chats" : "No chats yet"}</div>`;
+      return;
+    }
+    els.chatHistoryList.innerHTML = "";
+    for (const chat of filtered) {
+      const item = document.createElement("div");
+      item.className = `chat-item ${chat.id === state.activeChatId ? "active" : ""}`;
+      item.innerHTML = `
+        <span class="chat-item-title" title="${escapeHtml(chat.title)}">${chat.pinned ? "📌 " : "💬 "}${escapeHtml(chat.title)}</span>
+        <div class="chat-item-actions">
+          <button class="pin" type="button" title="${chat.pinned ? "Unpin" : "Pin"}">${chat.pinned ? "📍" : "📌"}</button>
+          <button class="ren" type="button" title="Rename">✎</button>
+          <button class="del" type="button" title="Delete">🗑</button>
+        </div>
+      `;
+      item.addEventListener("click", (e) => {
+        if (e.target.closest(".chat-item-actions")) return;
+        stopSpeaking();
+        state.activeChatId = chat.id;
+        state.messages = [...(chat.messages || [])];
+        saveChats();
+        renderChatHistory();
+        renderMessages();
+      });
+      item.querySelector(".pin").addEventListener("click", () => {
+        chat.pinned = !chat.pinned;
+        saveChats();
+        renderChatHistory();
+        syncChatToServer(chat);
+      });
+      item.querySelector(".ren").addEventListener("click", () => {
+        const next = prompt("Rename chat:", chat.title);
+        if (next && next.trim()) {
+          chat.title = next.trim().slice(0, 60);
+          chat.customTitle = true;
+          saveChats();
+          renderChatHistory();
+          syncChatToServer(chat);
+        }
+      });
+      item.querySelector(".del").addEventListener("click", async () => {
+        state.chats = state.chats.filter((c) => c.id !== chat.id);
+        fetch(`/api/chats/${encodeURIComponent(chat.id)}`, { method: "DELETE" }).catch(() => {});
+        if (state.activeChatId === chat.id) {
+          const fallback = state.chats[0];
+          state.activeChatId = fallback ? fallback.id : null;
+          state.messages = fallback ? [...(fallback.messages || [])] : [];
+        }
+        saveChats();
+        renderChatHistory();
+        renderMessages();
+      });
+      els.chatHistoryList.appendChild(item);
+    }
+  }
+
+  function startNewChat() {
+    stopSpeaking();
+    if (state.busy && state.abortCtrl) state.abortCtrl.abort();
+    state.activeChatId = null;
+    state.messages = [];
+    localStorage.removeItem(activeChatKey());
+    renderChatHistory();
+    renderMessages();
+    els.chatInput.focus();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Memory & Creator Modal
+  // ---------------------------------------------------------------------------
+  async function loadMemory() {
+    try {
+      const res = await fetch("/api/memory");
+      if (res.ok) state.memory = await res.json();
+    } catch {}
+    renderMemoryModal();
+  }
+
+  function renderMemoryModal() {
+    const isAdmin = state.user?.role === "admin";
+    els.memCreator.value = state.memory.creator || "Karan Kumar";
+    els.memCreator.disabled = !isAdmin;
+    const items = state.memory.items || [];
+    if (!items.length) {
+      els.memList.innerHTML = '<div class="empty-history">No saved memories yet. Add a fact above so NEURON AI remembers it in every chat!</div>';
+      return;
+    }
+    els.memList.innerHTML = "";
+    items.forEach((txt, idx) => {
+      const row = document.createElement("div");
+      row.className = "mem-item";
+      row.innerHTML = `<span>${escapeHtml(txt)}</span><button type="button" title="Remove">✕</button>`;
+      row.querySelector("button").addEventListener("click", () => {
+        state.memory.items.splice(idx, 1);
+        renderMemoryModal();
+      });
+      els.memList.appendChild(row);
+    });
+  }
+
+  async function saveMemory() {
+    els.saveMemoryBtn.disabled = true;
+    try {
+      const res = await fetch("/api/memory", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          creator: els.memCreator.value.trim() || "Karan Kumar",
+          items: state.memory.items || [],
+        }),
+      });
+      if (!res.ok) throw new Error("Failed to save memory");
+      state.memory = await res.json();
+      els.memFeedback.textContent = "Saved! NEURON AI will remember this across every chat. 😊";
+      els.memFeedback.className = "settings-feedback ok";
+    } catch (err) {
+      els.memFeedback.textContent = err.message;
+      els.memFeedback.className = "settings-feedback err";
+    } finally {
+      els.saveMemoryBtn.disabled = false;
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Voice Input (Mic) & Read Aloud (TTS)
+  // ---------------------------------------------------------------------------
+  function toggleMic() {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      alert("Voice input isn't supported in this browser. Try Chrome, Edge, or Brave!");
+      return;
+    }
+    if (state.isListening && state.recognition) {
+      state.recognition.stop();
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.lang = SPEECH_LOCALES[state.language] || "en-IN";
+    rec.interimResults = true;
+    rec.continuous = false;
+    const baseText = els.chatInput.value ? els.chatInput.value.trim() + " " : "";
+
+    rec.onstart = () => {
+      state.isListening = true;
+      els.micBtn.classList.add("listening");
+      els.micBtn.title = "Listening… click to stop";
+    };
+    rec.onresult = (e) => {
+      let transcript = "";
+      for (let i = 0; i < e.results.length; i++) {
+        transcript += e.results[i][0].transcript;
+      }
+      els.chatInput.value = baseText + transcript;
+      els.chatInput.style.height = "auto";
+      els.chatInput.style.height = `${Math.min(els.chatInput.scrollHeight, 180)}px`;
+    };
+    rec.onerror = () => {
+      state.isListening = false;
+      els.micBtn.classList.remove("listening");
+    };
+    rec.onend = () => {
+      state.isListening = false;
+      els.micBtn.classList.remove("listening");
+      els.micBtn.title = "Voice input (speak your question)";
+    };
+    state.recognition = rec;
+    rec.start();
+  }
+
+  function stopSpeaking() {
+    if (state.audioEl) {
+      try {
+        state.audioEl.pause();
+        state.audioEl.currentTime = 0;
+      } catch {}
+      state.audioEl = null;
+    }
+    if (state.audioUrl) {
+      URL.revokeObjectURL(state.audioUrl);
+      state.audioUrl = null;
+    }
+    if ("speechSynthesis" in window) window.speechSynthesis.cancel();
+    state.speakingMsgIdx = null;
+  }
+
+  async function toggleSpeak(text, idx) {
+    if (state.speakingMsgIdx === idx) {
+      stopSpeaking();
+      renderMessages();
+      return;
+    }
+    stopSpeaking();
+    state.speakingMsgIdx = idx;
+    renderMessages();
+
+    try {
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: String(text || "").slice(0, 4000),
+          language: state.language || "en",
+        }),
+      });
+      if (!res.ok) throw new Error("Neural TTS failed");
+      const blob = await res.blob();
+      if (state.speakingMsgIdx !== idx) return; // cancelled while fetching
+      if (!blob || blob.size < 200) throw new Error("Empty audio");
+
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      state.audioUrl = url;
+      state.audioEl = audio;
+      audio.onended = () => {
+        if (state.speakingMsgIdx === idx) {
+          stopSpeaking();
+          renderMessages();
+        }
+      };
+      audio.onerror = () => {
+        stopSpeaking();
+        renderMessages();
+      };
+      await audio.play();
+    } catch (err) {
+      console.warn("Indian neural TTS fallback:", err);
+      stopSpeaking();
+      renderMessages();
+      alert("Could not play Indian female neural voice. Check your internet connection and try again!");
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // UI Status / Providers / Files
+  // ---------------------------------------------------------------------------
+  function updateBrainUI() {
+    const p = state.provider;
+    const isOffline = p === "ollama";
+    els.privacyBadge.className = `privacy-badge ${isOffline ? "offline" : "cloud"}`;
+    els.privacyText.textContent = isOffline
+      ? "100% Offline Local · Data stays on laptop"
+      : p === "gemini"
+        ? "Cloud API · Free tier may log prompts"
+        : "Cloud API · Check provider privacy policy";
+
+    const langObj = state.languages.find((l) => l.code === state.language);
+    const shortLang = langObj ? langObj.label.split(" (")[0] : "";
+    const parts = ["NEURON AI"];
+    if (state.personality === "romantic") parts.push("💕 Romantic");
+    if (state.language !== "en" && shortLang) parts.push(shortLang);
+    if (state.customMode !== "general") parts.push(state.customMode);
+    if (p === "ollama") parts.push("Offline");
+    els.activeBrainPill.textContent = parts.join(" · ");
+
+    const needsKey =
+      state.user?.role === "admin" &&
+      ((p === "gemini" && state.status && !state.status.providers.gemini.configured) ||
+        (p === "openai_compat" && state.status && !state.status.providers.openai_compat.configured));
+    els.setupBanner.classList.toggle("hidden", !needsKey);
+  }
+
+  async function loadLanguages() {
+    try {
+      const res = await fetch("/api/languages");
+      const data = await res.json();
+      state.languages = data.languages || [{ code: "en", label: "English" }];
+    } catch {
+      state.languages = [{ code: "en", label: "English" }];
+    }
+    els.languageSelect.innerHTML = "";
+    for (const l of state.languages) {
+      const opt = document.createElement("option");
+      opt.value = l.code;
+      opt.textContent = l.label;
+      els.languageSelect.appendChild(opt);
+    }
+    const saved = localStorage.getItem(LANG_KEY);
+    state.language = saved && state.languages.some((l) => l.code === saved) ? saved : "en";
+    els.languageSelect.value = state.language;
+    updateBrainUI();
+  }
+
+  async function fetchStatus() {
+    const res = await fetch("/api/status");
+    state.status = await res.json();
+    const g = state.status.providers.gemini;
+    const o = state.status.providers.ollama;
+    const c = state.status.providers.openai_compat;
+    const ws = state.status.web_search || { configured: false, key_preview: "" };
+    const ig = state.status.image_gen || { cloudflare_configured: false, cf_account_id: "", cf_token_preview: "" };
+    const tts = state.status.tts || { sarvam_configured: false, sarvam_preview: "", sarvam_speaker: "simran_hi_latenight", sarvam_pace: "0.85" };
+
+    els.cfgGeminiPreview.textContent = g.configured ? `(Saved: ${g.key_preview})` : "(Not set)";
+    els.cfgGeminiModel.value = g.model || "auto";
+    els.cfgTavilyPreview.textContent = ws.configured ? `(Saved: ${ws.key_preview})` : "(Not set)";
+    els.cfgCfAccount.value = ig.cf_account_id || "";
+    els.cfgCfPreview.textContent = ig.cloudflare_configured ? `(Saved: ${ig.cf_token_preview})` : "(Not set)";
+    els.cfgSarvamPreview.textContent = tts.sarvam_configured ? `(Active: ${tts.sarvam_preview})` : "(Not set · using free edge-tts)";
+    els.cfgSarvamSpeaker.value = tts.sarvam_speaker || "simran_hi_latenight";
+    els.cfgSarvamPace.value = tts.sarvam_pace || "0.85";
+    els.cfgOllamaUrl.value = o.base_url || "http://localhost:11434";
+    els.cfgOllamaModel.value = o.model || "";
+    els.cfgCompatUrl.value = c.base_url || "https://integrate.api.nvidia.com/v1";
+    els.cfgCompatPreview.textContent = c.configured ? `(Saved: ${c.key_preview})` : "(Not set)";
+    els.cfgCompatModel.value = c.model || "";
+
+    if (ws.configured) {
+      els.webSearchLabel.textContent = "🌐 Live Web Search (Tavily · Active)";
+      if (!state._webSearchInitDone) {
+        state.webSearch = true;
+        els.webSearchToggle.checked = true;
+        state._webSearchInitDone = true;
+      }
+    } else {
+      els.webSearchLabel.textContent = "🌐 Live Web Search (add Tavily key in Settings)";
+    }
+
+    updateBrainUI();
+  }
+
+  async function loadModels() {
+    const p = state.provider;
+    els.modelSelect.innerHTML = "";
+    const addOpt = (val, label) => {
+      const opt = document.createElement("option");
+      opt.value = val;
+      opt.textContent = label;
+      els.modelSelect.appendChild(opt);
+    };
+    if (p === "gemini") addOpt("auto", "Auto (Best available Flash)");
+
+    try {
+      const res = await fetch(`/api/models?provider=${encodeURIComponent(p)}`);
+      if (!res.ok) throw new Error((await res.json()).detail || "Failed");
+      const data = await res.json();
+      if (p !== "gemini" && (!data.models || !data.models.length)) {
+        addOpt("", "No models found");
+      } else {
+        for (const m of data.models || []) {
+          addOpt(m, m === data.recommended ? `${m} ★` : m);
+        }
+        if (p === "gemini") {
+          els.modelSelect.value = state.status?.providers?.gemini?.model || "auto";
+        } else if (data.recommended) {
+          els.modelSelect.value = data.recommended;
+        }
+      }
+      state.model = els.modelSelect.value || "auto";
+    } catch {
+      if (p !== "gemini") {
+        addOpt("", p === "ollama" ? "Start Ollama locally" : "Add API key in Settings");
+      }
+      state.model = els.modelSelect.value || "auto";
+    }
+    updateBrainUI();
+  }
+
+  async function fetchFiles() {
+    const res = await fetch("/api/files");
+    const data = await res.json();
+    state.files = data.files || [];
+    const validIds = new Set(state.files.map((f) => f.id));
+    for (const id of [...state.selectedFileIds]) {
+      if (!validIds.has(id)) state.selectedFileIds.delete(id);
+    }
+    renderFiles();
+    renderAttachedChips();
+  }
+
+  function renderFiles() {
+    if (!state.files.length) {
+      els.fileList.innerHTML =
+        '<div class="empty-files">No files uploaded yet.<br/>Drag &amp; drop PDF, Excel, Word, Images, or Text anywhere.</div>';
+      return;
+    }
+    els.fileList.innerHTML = "";
+    for (const f of state.files) {
+      const checked = state.selectedFileIds.has(f.id);
+      const item = document.createElement("div");
+      item.className = `file-item ${checked ? "selected" : ""}`;
+      item.innerHTML = `
+        <input type="checkbox" ${checked ? "checked" : ""} aria-label="Attach ${escapeHtml(f.original_name)}" />
+        <div class="file-meta">
+          <div class="file-name" title="${escapeHtml(f.original_name)}">${fileIcon(f.kind)} ${escapeHtml(f.original_name)}</div>
+          <div class="file-sub">${escapeHtml(f.summary)} · ${formatBytes(f.size_bytes)}</div>
+        </div>
+        <div class="file-actions">
+          <button class="prev" title="Preview">👁</button>
+          <button class="del" title="Delete">🗑</button>
+        </div>
+      `;
+      const cb = item.querySelector('input[type="checkbox"]');
+      cb.addEventListener("change", () => {
+        if (cb.checked) state.selectedFileIds.add(f.id);
+        else state.selectedFileIds.delete(f.id);
+        item.classList.toggle("selected", cb.checked);
+        renderAttachedChips();
+      });
+      item.querySelector(".prev").addEventListener("click", () => openPreview(f));
+      item.querySelector(".del").addEventListener("click", () => deleteFile(f.id));
+      els.fileList.appendChild(item);
+    }
+  }
+
+  function renderAttachedChips() {
+    const selected = state.files.filter((f) => state.selectedFileIds.has(f.id));
+    els.attachedCountPill.classList.toggle("hidden", selected.length === 0);
+    els.attachedCountPill.textContent = `${selected.length} file${selected.length === 1 ? "" : "s"} attached`;
+    if (!selected.length) {
+      els.attachedChips.classList.add("hidden");
+      els.attachedChips.innerHTML = "";
+      return;
+    }
+    els.attachedChips.classList.remove("hidden");
+    els.attachedChips.innerHTML = "";
+    for (const f of selected) {
+      const chip = document.createElement("span");
+      chip.className = "chip";
+      chip.innerHTML = `${fileIcon(f.kind)} ${escapeHtml(f.original_name)} <button type="button" title="Detach">×</button>`;
+      chip.querySelector("button").addEventListener("click", () => {
+        state.selectedFileIds.delete(f.id);
+        renderFiles();
+        renderAttachedChips();
+      });
+      els.attachedChips.appendChild(chip);
+    }
+  }
+
+  function setUploadToast(msg) {
+    if (!msg) {
+      els.uploadStatus.textContent = "";
+      els.uploadStatus.classList.add("hidden");
+    } else {
+      els.uploadStatus.textContent = msg;
+      els.uploadStatus.classList.remove("hidden");
+    }
+  }
+
+  async function uploadFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    setUploadToast(`Uploading ${files.length} file${files.length > 1 ? "s" : ""}…`);
+    for (const file of files) {
+      const fd = new FormData();
+      fd.append("file", file);
+      try {
+        const res = await fetch("/api/upload", { method: "POST", body: fd });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Upload failed");
+        state.selectedFileIds.add(data.file.id);
+        setUploadToast(`Added ${data.file.original_name}`);
+      } catch (err) {
+        setUploadToast(`Error: ${err.message}`);
+      }
+    }
+    await fetchFiles();
+    setTimeout(() => {
+      if (els.uploadStatus.textContent.startsWith("Added")) setUploadToast("");
+    }, 3000);
+  }
+
+  async function deleteFile(id) {
+    await fetch(`/api/files/${encodeURIComponent(id)}`, { method: "DELETE" });
+    state.selectedFileIds.delete(id);
+    await fetchFiles();
+  }
+
+  async function openPreview(file) {
+    els.previewTitle.textContent = file.original_name;
+    els.previewBody.innerHTML = "Loading preview…";
+    els.previewModal.classList.remove("hidden");
+    if (file.kind === "image") {
+      els.previewBody.innerHTML = `<img src="/api/files/${encodeURIComponent(file.id)}/raw" alt="${escapeHtml(file.original_name)}" />`;
+      return;
+    }
+    const res = await fetch(`/api/files/${encodeURIComponent(file.id)}/preview`);
+    const data = await res.json();
+    els.previewBody.innerHTML = `<div class="file-sub">${escapeHtml(file.summary)}</div><pre>${escapeHtml(data.preview || "(No preview)")}</pre>`;
+  }
+
+  function renderGeneratedCard(gen) {
+    if (!gen || !gen.download_url) return "";
+    if (gen.kind === "image" && gen.view_url) {
+      return `
+        <div class="gen-image-wrap">
+          <img src="${escapeHtml(gen.view_url)}" alt="${escapeHtml(gen.title || "Generated image")}" />
+          <div class="gen-image-bar">
+            <span>${escapeHtml(gen.filename)} · ${formatBytes(gen.size_bytes || 0)}</span>
+            <a class="gen-download-btn" href="${escapeHtml(gen.download_url)}" download="${escapeHtml(gen.filename)}">⬇ Download PNG</a>
+          </div>
+        </div>
+      `;
+    }
+    const icons = { pdf: "📕", docx: "📘", xlsx: "📊", pptx: "📽️" };
+    return `
+      <div class="gen-card">
+        <div class="gen-card-info">
+          <span class="gen-card-icon">${icons[gen.kind] || "📄"}</span>
+          <div style="min-width:0;">
+            <div class="gen-card-title">${escapeHtml(gen.filename || gen.title)}</div>
+            <div class="gen-card-sub">${escapeHtml(gen.label || gen.kind)} · ${formatBytes(gen.size_bytes || 0)}</div>
+          </div>
+        </div>
+        <a class="gen-download-btn" href="${escapeHtml(gen.download_url)}" download="${escapeHtml(gen.filename)}">⬇ Download</a>
+      </div>
+    `;
+  }
+
+  function renderMessages() {
+    const hasMsgs = state.messages.length > 0;
+    els.welcomeView.classList.toggle("hidden", hasMsgs);
+    els.messagesList.classList.toggle("hidden", !hasMsgs);
+    els.messagesList.innerHTML = "";
+
+    state.messages.forEach((msg, idx) => {
+      const row = document.createElement("div");
+      row.className = `msg-row ${msg.role}${msg.isError ? " error" : ""}`;
+
+      if (msg.role === "user") {
+        const filesHtml =
+          msg.fileNames && msg.fileNames.length
+            ? `<div class="msg-files-tags">${msg.fileNames.map((n) => `<span class="msg-file-tag">📎 ${escapeHtml(n)}</span>`).join("")}</div>`
+            : "";
+        row.innerHTML = `
+          <div class="msg-wrap">
+            <div class="bubble" dir="auto">${filesHtml}${escapeHtml(msg.content).replace(/\n/g, "<br>")}</div>
+            <div class="msg-actions">
+              <button type="button" class="msg-action-btn edit-btn" title="Edit and resend">✏️ Edit</button>
+              <button type="button" class="msg-action-btn copy-btn" title="Copy message">📋 Copy</button>
+            </div>
+          </div>
+        `;
+        row.querySelector(".copy-btn").addEventListener("click", async (e) => {
+          await navigator.clipboard.writeText(msg.content);
+          e.currentTarget.textContent = "✅ Copied";
+          setTimeout(() => (e.currentTarget.textContent = "📋 Copy"), 1200);
+        });
+        row.querySelector(".edit-btn").addEventListener("click", () => {
+          if (state.busy) return;
+          els.chatInput.value = msg.content;
+          els.chatInput.focus();
+          els.chatInput.style.height = "auto";
+          els.chatInput.style.height = `${Math.min(els.chatInput.scrollHeight, 180)}px`;
+          state.messages = state.messages.slice(0, idx);
+          syncActiveChat();
+          renderMessages();
+        });
+      } else {
+        const sourcesHtml =
+          msg.sources && msg.sources.length
+            ? msg.sources.slice(0, 6).map((s) => `<span class="cite-pill">${escapeHtml(s)}</span>`).join("")
+            : "";
+        const webSourcesHtml =
+          msg.webSources && msg.webSources.length
+            ? msg.webSources
+                .slice(0, 5)
+                .filter((w) => w && w.url && /^https?:\/\//i.test(w.url))
+                .map(
+                  (w) =>
+                    `<a class="cite-pill cite-link" href="${escapeHtml(w.url)}" target="_blank" rel="noreferrer">🌐 ${escapeHtml(
+                      w.title || "Source"
+                    )}</a>`
+                )
+                .join("")
+            : "";
+        const metaRight = msg.model
+          ? `<span>${escapeHtml(msg.provider || "")} · ${escapeHtml(msg.model)}${
+              msg.ttft_ms ? ` · first word ${(msg.ttft_ms / 1000).toFixed(1)}s` : ""
+            }${msg.elapsed_ms ? ` · total ${(msg.elapsed_ms / 1000).toFixed(1)}s` : ""}</span>`
+          : "";
+        const metaHtml =
+          sourcesHtml || webSourcesHtml || metaRight
+            ? `<div class="msg-meta">${metaRight}${sourcesHtml}${webSourcesHtml}</div>`
+            : "";
+
+        const bodyHtml =
+          msg.streaming && !msg.content && !msg.generatedFile
+            ? '<div class="typing-dots"><span></span><span></span><span></span></div>'
+            : renderMarkdown(msg.content);
+        const genHtml = msg.generatedFile ? renderGeneratedCard(msg.generatedFile) : "";
+
+        const actionsHtml = !msg.streaming && msg.content
+          ? `<div class="msg-actions">
+              <button type="button" class="msg-action-btn copy-btn">📋 Copy</button>
+              <button type="button" class="msg-action-btn speak-btn">${state.speakingMsgIdx === idx ? "⏹ Stop" : "🔊 Speak"}</button>
+              <button type="button" class="msg-action-btn regen-btn">🔄 Regenerate</button>
+            </div>`
+          : "";
+
+        row.innerHTML = `
+          <div class="avatar">N</div>
+          <div class="bubble" dir="auto">${bodyHtml}${genHtml}${metaHtml}${actionsHtml}</div>
+        `;
+        row.querySelectorAll(".copy-code-btn").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const code = btn.nextElementSibling?.textContent || "";
+            await navigator.clipboard.writeText(code);
+            btn.textContent = "Copied!";
+            setTimeout(() => (btn.textContent = "Copy"), 1500);
+          });
+        });
+        const copyBtn = row.querySelector(".copy-btn");
+        if (copyBtn) {
+          copyBtn.addEventListener("click", async () => {
+            await navigator.clipboard.writeText(msg.content);
+            copyBtn.textContent = "✅ Copied";
+            setTimeout(() => (copyBtn.textContent = "📋 Copy"), 1200);
+          });
+        }
+        const speakBtn = row.querySelector(".speak-btn");
+        if (speakBtn) {
+          speakBtn.addEventListener("click", () => toggleSpeak(msg.content, idx));
+        }
+        const regenBtn = row.querySelector(".regen-btn");
+        if (regenBtn) {
+          regenBtn.addEventListener("click", () => {
+            if (state.busy) return;
+            // Find the preceding user message and re-run
+            let userIdx = idx - 1;
+            while (userIdx >= 0 && state.messages[userIdx].role !== "user") userIdx--;
+            if (userIdx >= 0) {
+              const prompt = state.messages[userIdx].content;
+              state.messages = state.messages.slice(0, userIdx);
+              sendMessage(prompt);
+            }
+          });
+        }
+      }
+      els.messagesList.appendChild(row);
+    });
+
+    if (state.busy && !state.messages.some((m) => m.streaming)) {
+      const typing = document.createElement("div");
+      typing.className = "msg-row assistant";
+      typing.innerHTML = `
+        <div class="avatar">N</div>
+        <div class="bubble"><div class="typing-dots"><span></span><span></span><span></span></div></div>
+      `;
+      els.messagesList.appendChild(typing);
+    }
+
+    els.chatScroll.scrollTop = els.chatScroll.scrollHeight;
+  }
+
+  function setBusyUI(isBusy) {
+    state.busy = isBusy;
+    els.sendBtn.classList.toggle("hidden", isBusy);
+    els.stopBtn.classList.toggle("hidden", !isBusy);
+  }
+
+  async function sendMessage(overrideText) {
+    if (state.busy) return;
+    stopSpeaking();
+    const text = (overrideText !== undefined ? overrideText : els.chatInput.value).trim();
+    if (!text) return;
+
+    const selectedFiles = state.files.filter((f) => state.selectedFileIds.has(f.id));
+    const historyForApi = state.messages
+      .filter((m) => !m.isError)
+      .slice(-12)
+      .map((m) => ({ role: m.role, content: m.content }));
+
+    state.messages.push({
+      role: "user",
+      content: text,
+      fileNames: selectedFiles.map((f) => f.original_name),
+    });
+
+    const activeCreateKind = state.createKind;
+    state.createKind = null;
+    document.querySelectorAll(".create-pill").forEach((b) => b.classList.remove("active"));
+    els.chatInput.placeholder = "Message NEURON AI...";
+
+    els.chatInput.value = "";
+    els.chatInput.style.height = "auto";
+    state.abortCtrl = new AbortController();
+    setBusyUI(true);
+    renderMessages();
+
+    const assistantMsg = {
+      role: "assistant",
+      content: "",
+      provider: state.provider,
+      model: "",
+      sources: [],
+      streaming: true,
+    };
+
+    try {
+      const res = await fetch("/api/chat/stream", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: state.abortCtrl.signal,
+        body: JSON.stringify({
+          message: text,
+          provider: state.provider,
+          model: els.modelSelect.value || "auto",
+          speed_mode: state.speedMode,
+          web_search: state.webSearch,
+          language: state.language,
+          personality: state.personality,
+          custom_mode: state.customMode,
+          create_kind: activeCreateKind,
+          file_ids: selectedFiles.map((f) => f.id),
+          history: historyForApi,
+        }),
+      });
+      if (!res.ok) {
+        let detail = "Request failed";
+        try {
+          detail = (await res.json()).detail || detail;
+        } catch {}
+        throw new Error(detail);
+      }
+
+      state.messages.push(assistantMsg);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let streamError = null;
+      let renderScheduled = false;
+
+      const scheduleRender = () => {
+        if (renderScheduled) return;
+        renderScheduled = true;
+        requestAnimationFrame(() => {
+          renderScheduled = false;
+          renderMessages();
+        });
+      };
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed) continue;
+          let evt;
+          try {
+            evt = JSON.parse(trimmed);
+          } catch {
+            continue;
+          }
+          if (evt.type === "chunk") {
+            assistantMsg.content += evt.text || "";
+            scheduleRender();
+          } else if (evt.type === "generated") {
+            assistantMsg.generatedFile = evt.file;
+            scheduleRender();
+          } else if (evt.type === "auto_memory") {
+            assistantMsg.sources = [...(assistantMsg.sources || []), `🧠 Saved: ${evt.fact.slice(0, 36)}`];
+            scheduleRender();
+          } else if (evt.type === "reminder") {
+            loadReminders();
+          } else if (evt.type === "done") {
+            assistantMsg.provider = evt.provider || state.provider;
+            assistantMsg.model = evt.model || "";
+            assistantMsg.sources = evt.sources || [];
+            assistantMsg.webSources = evt.web_sources || [];
+            assistantMsg.ttft_ms = evt.ttft_ms;
+            assistantMsg.elapsed_ms = evt.elapsed_ms;
+          } else if (evt.type === "error") {
+            streamError = evt.detail || "Stream failed";
+          }
+        }
+      }
+
+      delete assistantMsg.streaming;
+      if (streamError) {
+        if (!assistantMsg.content) {
+          assistantMsg.content = `**Could not generate a reply:** ${streamError}`;
+          assistantMsg.isError = true;
+        } else {
+          assistantMsg.content += `\n\n> ⚠️ ${streamError}`;
+        }
+      }
+    } catch (err) {
+      delete assistantMsg.streaming;
+      if (err.name === "AbortError") {
+        if (!state.messages.includes(assistantMsg)) {
+          state.messages.push({ role: "assistant", content: "*(Stopped generating.)*" });
+        } else {
+          assistantMsg.content += "\n\n*(Stopped.)*";
+        }
+      } else {
+        state.messages.push({
+          role: "assistant",
+          content: `**Could not generate a reply:** ${err.message}`,
+          isError: true,
+        });
+      }
+    } finally {
+      state.abortCtrl = null;
+      setBusyUI(false);
+      syncActiveChat();
+      renderMessages();
+      if (state.autoSpeak && assistantMsg.content && !assistantMsg.isError) {
+        const lastIdx = state.messages.indexOf(assistantMsg);
+        if (lastIdx >= 0) toggleSpeak(assistantMsg.content, lastIdx);
+      }
+    }
+  }
+
+  function switchSettingsTab(tabId) {
+    if ((tabId === "tab-keys" || tabId === "tab-admin") && state.user?.role !== "admin") {
+      tabId = "tab-prefs";
+    }
+    document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabId));
+    document.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === tabId));
+    if (tabId === "tab-memory") loadMemory();
+    if (tabId === "tab-files") fetchFiles();
+    if (tabId === "tab-reminders") loadReminders();
+    if (tabId === "tab-admin") loadAdminUsers();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Reminders (stored encrypted in data/neuron.db!)
+  // ---------------------------------------------------------------------------
+  async function loadReminders() {
+    if (!state.user) return;
+    try {
+      const res = await fetch("/api/reminders");
+      if (!res.ok) return;
+      const data = await res.json();
+      state.reminders = data.reminders || [];
+      renderReminders();
+      checkDueReminders();
+    } catch {}
+  }
+
+  function renderReminders() {
+    if (!els.remList) return;
+    if (!state.reminders.length) {
+      els.remList.innerHTML = '<div class="empty-history">No reminders yet. Add one above or ask NEURON AI in chat!</div>';
+      return;
+    }
+    els.remList.innerHTML = "";
+    for (const r of state.reminders) {
+      const row = document.createElement("div");
+      row.className = "mem-item";
+      const dueStr = new Date(r.due_at * 1000).toLocaleString();
+      row.innerHTML = `
+        <span style="${r.done ? "text-decoration:line-through;opacity:0.6;" : ""}">
+          ⏰ <strong>${escapeHtml(r.text)}</strong> <span style="color:var(--text-muted);font-size:0.74rem;">· ${escapeHtml(dueStr)}</span>
+        </span>
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="done-rem" title="${r.done ? "Undo" : "Mark done"}">${r.done ? "↩" : "✓"}</button>
+          <button type="button" class="del-rem" title="Delete">✕</button>
+        </div>
+      `;
+      row.querySelector(".done-rem").addEventListener("click", async () => {
+        await fetch(`/api/reminders/${r.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ done: !r.done }),
+        });
+        loadReminders();
+      });
+      row.querySelector(".del-rem").addEventListener("click", async () => {
+        await fetch(`/api/reminders/${r.id}`, { method: "DELETE" });
+        loadReminders();
+      });
+      els.remList.appendChild(row);
+    }
+  }
+
+  function checkDueReminders() {
+    const nowSec = Math.floor(Date.now() / 1000);
+    for (const r of state.reminders) {
+      if (!r.done && r.due_at <= nowSec && !state.shownReminderIds.has(r.id)) {
+        state.shownReminderIds.add(r.id);
+        els.reminderToastText.textContent = `⏰ Reminder: ${r.text}`;
+        els.reminderToast.classList.remove("hidden");
+        els.reminderToastClose.onclick = async () => {
+          els.reminderToast.classList.add("hidden");
+          await fetch(`/api/reminders/${r.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ done: true }),
+          });
+          loadReminders();
+        };
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Hands-Free Live Voice Call Mode
+  // ---------------------------------------------------------------------------
+  function setOrbState(mode, statusText) {
+    els.voiceOrb.className = `voice-orb ${mode}`;
+    els.voiceCallStatus.textContent = statusText;
+  }
+
+  function startVoiceCallLoop() {
+    if (!state.inVoiceCall || state.voiceMuted) return;
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      alert("Voice call mode needs Chrome, Edge, or Brave!");
+      endVoiceCall();
+      return;
+    }
+    const rec = new SpeechRec();
+    rec.lang = SPEECH_LOCALES[state.language] || "en-IN";
+    rec.interimResults = true;
+    rec.continuous = false;
+    let finalText = "";
+
+    setOrbState("listening", "Listening to you…");
+    rec.onresult = (e) => {
+      let interim = "";
+      for (let i = 0; i < e.results.length; i++) {
+        if (e.results[i].isFinal) finalText += e.results[i][0].transcript + " ";
+        else interim += e.results[i][0].transcript;
+      }
+      els.voiceCallTranscript.textContent = (finalText + interim).trim();
+    };
+    rec.onerror = () => {
+      if (state.inVoiceCall && !state.voiceMuted) {
+        setTimeout(startVoiceCallLoop, 700);
+      }
+    };
+    rec.onend = async () => {
+      if (!state.inVoiceCall) return;
+      const spoken = finalText.trim();
+      if (!spoken) {
+        if (!state.voiceMuted) setTimeout(startVoiceCallLoop, 400);
+        return;
+      }
+      setOrbState("thinking", "Thinking…");
+      await sendMessage(spoken);
+      if (!state.inVoiceCall) return;
+      const lastMsg = [...state.messages].reverse().find((m) => m.role === "assistant" && !m.isError);
+      if (!lastMsg || !lastMsg.content) {
+        startVoiceCallLoop();
+        return;
+      }
+      setOrbState("speaking", "Speaking…");
+      els.voiceCallTranscript.textContent = stripMarkdownForSpeech(lastMsg.content).slice(0, 220);
+      await playTtsAndWait(lastMsg.content);
+      if (state.inVoiceCall && !state.voiceMuted) startVoiceCallLoop();
+    };
+    state.callRec = rec;
+    try {
+      rec.start();
+    } catch {}
+  }
+
+  async function playTtsAndWait(text) {
+    stopSpeaking();
+    try {
+      const res = await fetch("/api/tts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: String(text || "").slice(0, 3500), language: state.language || "en" }),
+      });
+      if (!res.ok) return;
+      const blob = await res.blob();
+      if (!state.inVoiceCall) return;
+      const url = URL.createObjectURL(blob);
+      const audio = new Audio(url);
+      state.audioUrl = url;
+      state.audioEl = audio;
+      await new Promise((resolve) => {
+        audio.onended = resolve;
+        audio.onerror = resolve;
+        audio.play().catch(resolve);
+      });
+      stopSpeaking();
+    } catch {}
+  }
+
+  function startVoiceCall() {
+    stopSpeaking();
+    state.inVoiceCall = true;
+    state.voiceMuted = false;
+    els.voiceMuteBtn.textContent = "🎤 Mute";
+    els.voiceCallTranscript.textContent = "";
+    els.voiceCallOverlay.classList.remove("hidden");
+    startVoiceCallLoop();
+  }
+
+  function endVoiceCall() {
+    state.inVoiceCall = false;
+    stopSpeaking();
+    if (state.callRec) {
+      try { state.callRec.stop(); } catch {}
+      state.callRec = null;
+    }
+    els.voiceCallOverlay.classList.add("hidden");
+  }
+
+  function applyUserRoleUI() {
+    const u = state.user;
+    if (!u) return;
+    const isAdmin = u.role === "admin";
+    els.userDisplayName.textContent = u.display_name || u.username;
+    els.userRoleBadge.textContent = isAdmin ? "👑 Admin" : "👤 User";
+    els.userAvatar.textContent = (u.display_name || u.username || "U").charAt(0).toUpperCase();
+    document.querySelectorAll(".admin-only").forEach((el) => {
+      el.classList.toggle("hidden", !isAdmin);
+    });
+  }
+
+  function setAuthMode(mode) {
+    state.authMode = mode;
+    els.authError.classList.add("hidden");
+    const isSignup = mode === "signup" || state.setupRequired;
+    els.authTabLogin.classList.toggle("active", !isSignup);
+    els.authTabSignup.classList.toggle("active", isSignup);
+    els.authNameGroup.classList.toggle("hidden", !isSignup);
+    els.authTabs.classList.toggle("hidden", state.setupRequired || !state.signupOpen);
+
+    if (state.setupRequired) {
+      els.authTitle.textContent = "Create Admin Account";
+      els.authSubtitle.textContent = "You're first! This account will be the Admin with full control over API keys & users.";
+      els.authDisplayName.value = els.authDisplayName.value || "Karan Kumar";
+      els.authSubmitBtn.textContent = "Create Admin Account";
+    } else if (isSignup) {
+      els.authTitle.textContent = "Create User Account";
+      els.authSubtitle.textContent = "Sign up to chat, use voice, upload files & create documents privately.";
+      els.authSubmitBtn.textContent = "Sign Up";
+    } else {
+      els.authTitle.textContent = "Welcome back";
+      els.authSubtitle.textContent = "Sign in to continue to NEURON AI.";
+      els.authSubmitBtn.textContent = "Login";
+    }
+  }
+
+  async function loadAdminUsers() {
+    if (state.user?.role !== "admin") return;
+    els.adminFeedback.classList.add("hidden");
+    try {
+      const dbRes = await fetch("/api/admin/db-stats");
+      if (dbRes.ok) {
+        const db = await dbRes.json();
+        els.dbSizePill.textContent = `${db.db_file} · ${formatBytes(db.size_bytes || 0)}`;
+        els.dbSecurityInfo.textContent = `${db.encryption_algo} · Passwords: ${db.password_hash}`;
+        els.adminSignupToggle.checked = db.signup_open !== false;
+        const labels = [
+          ["users", "Users"],
+          ["chats", "Chats"],
+          ["messages", "Messages"],
+          ["memories", "Memories"],
+          ["files", "Files"],
+          ["generated_files", "Created"],
+          ["reminders", "Reminders"],
+          ["audit_logs", "Logs"],
+        ];
+        els.dbCountsGrid.innerHTML = labels
+          .map(([k, lbl]) => `<div class="db-stat"><strong>${(db.counts && db.counts[k]) || 0}</strong><span>${lbl}</span></div>`)
+          .join("");
+        const logs = db.recent_logs || [];
+        els.adminAuditList.innerHTML = logs.length
+          ? logs
+              .map(
+                (l) =>
+                  `<div class="audit-row"><span><strong>${escapeHtml(l.actor)}</strong> · ${escapeHtml(l.action)} ${escapeHtml(
+                    l.detail || ""
+                  )}</span><span>${new Date((l.created_at || 0) * 1000).toLocaleTimeString()}</span></div>`
+              )
+              .join("")
+          : '<div class="empty-history">No events logged yet</div>';
+      }
+
+      const res = await fetch("/api/admin/users");
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Failed to load users");
+      const users = data.users || [];
+      els.adminUsersList.innerHTML = "";
+      for (const u of users) {
+        const isSelf = u.username === state.user.username;
+        const row = document.createElement("div");
+        row.className = "admin-user-row";
+        row.innerHTML = `
+          <div class="admin-user-info">
+            <div class="admin-user-title">${u.role === "admin" ? "👑" : "👤"} ${escapeHtml(u.display_name)} <span style="color:var(--text-muted);font-weight:500;">(@${escapeHtml(u.username)})</span></div>
+            <div class="admin-user-sub">Role: <strong>${escapeHtml(u.role)}</strong> · Today: ${u.usage_today || 0}${u.daily_limit ? `/${u.daily_limit}` : " (unlimited)"} · ${u.disabled ? "<span style='color:var(--danger)'>Disabled</span>" : "<span style='color:var(--success)'>Active</span>"}</div>
+          </div>
+          <div class="admin-user-actions">
+            ${
+              isSelf
+                ? '<span class="cite-pill">You (Admin)</span>'
+                : `
+              <input type="number" min="0" max="10000" class="quota-input" value="${u.daily_limit || 0}" title="Daily message limit (0=unlimited)" />
+              <button type="button" class="btn btn-secondary btn-sm quota-btn">Set</button>
+              <button type="button" class="btn btn-secondary btn-sm role-btn">${u.role === "admin" ? "Make User" : "Make Admin"}</button>
+              <button type="button" class="btn btn-secondary btn-sm toggle-btn">${u.disabled ? "Enable" : "Disable"}</button>
+              <button type="button" class="btn btn-secondary btn-sm del-btn" style="color:var(--danger);">Delete</button>
+            `
+            }
+          </div>
+        `;
+        if (!isSelf) {
+          row.querySelector(".quota-btn").addEventListener("click", () => {
+            const val = parseInt(row.querySelector(".quota-input").value || "0", 10);
+            updateAdminUser(u.username, { daily_limit: isNaN(val) ? 0 : val });
+          });
+          row.querySelector(".role-btn").addEventListener("click", () =>
+            updateAdminUser(u.username, { role: u.role === "admin" ? "user" : "admin" })
+          );
+          row.querySelector(".toggle-btn").addEventListener("click", () =>
+            updateAdminUser(u.username, { disabled: !u.disabled })
+          );
+          row.querySelector(".del-btn").addEventListener("click", async () => {
+            if (!confirm(`Delete user @${u.username}?`)) return;
+            const dr = await fetch(`/api/admin/users/${encodeURIComponent(u.username)}`, { method: "DELETE" });
+            if (dr.ok) loadAdminUsers();
+          });
+        }
+        els.adminUsersList.appendChild(row);
+      }
+    } catch (err) {
+      els.adminFeedback.textContent = err.message;
+      els.adminFeedback.className = "settings-feedback err";
+    }
+  }
+
+  async function updateAdminUser(username, payload) {
+    const res = await fetch(`/api/admin/users/${encodeURIComponent(username)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      els.adminFeedback.textContent = data.detail || "Update failed";
+      els.adminFeedback.className = "settings-feedback err";
+      return;
+    }
+    loadAdminUsers();
+  }
+
+  async function bootWorkspace() {
+    applyUserRoleUI();
+    els.authScreen.classList.add("hidden");
+    await loadChatsFromServer();
+    renderChatHistory();
+    renderMessages();
+    await loadLanguages();
+    await fetchStatus();
+    await fetchFiles();
+    await loadModels();
+    await loadReminders();
+    if (!state._reminderTimer) {
+      state._reminderTimer = setInterval(checkDueReminders, 20000);
+    }
+  }
+
+  function openSettings(tabId = "tab-prefs") {
+    els.settingsFeedback.classList.add("hidden");
+    els.memFeedback.classList.add("hidden");
+    els.cfgGeminiKey.value = "";
+    els.cfgTavilyKey.value = "";
+    els.cfgCfToken.value = "";
+    els.cfgSarvamKey.value = "";
+    els.cfgCompatKey.value = "";
+    switchSettingsTab(tabId);
+    els.settingsModal.classList.remove("hidden");
+  }
+
+  async function saveSettings() {
+    const payload = {
+      GEMINI_MODEL: els.cfgGeminiModel.value.trim() || "auto",
+      SARVAM_SPEAKER: els.cfgSarvamSpeaker.value || "simran_hi_latenight",
+      SARVAM_PACE: els.cfgSarvamPace.value || "0.85",
+      OLLAMA_BASE_URL: els.cfgOllamaUrl.value.trim() || "http://localhost:11434",
+      OLLAMA_MODEL: els.cfgOllamaModel.value.trim(),
+      OPENAI_COMPAT_BASE_URL: els.cfgCompatUrl.value.trim(),
+      OPENAI_COMPAT_MODEL: els.cfgCompatModel.value.trim(),
+    };
+    if (els.cfgGeminiKey.value.trim()) payload.GEMINI_API_KEY = els.cfgGeminiKey.value.trim();
+    if (els.cfgTavilyKey.value.trim()) payload.TAVILY_API_KEY = els.cfgTavilyKey.value.trim();
+    if (els.cfgCfAccount.value.trim()) payload.CF_ACCOUNT_ID = els.cfgCfAccount.value.trim();
+    if (els.cfgCfToken.value.trim()) payload.CF_API_TOKEN = els.cfgCfToken.value.trim();
+    if (els.cfgSarvamKey.value.trim()) payload.SARVAM_API_KEY = els.cfgSarvamKey.value.trim();
+    if (els.cfgCompatKey.value.trim()) payload.OPENAI_COMPAT_API_KEY = els.cfgCompatKey.value.trim();
+
+    els.saveSettingsBtn.disabled = true;
+    try {
+      const res = await fetch("/api/settings", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      if (!res.ok) throw new Error("Failed to save settings");
+      state._webSearchInitDone = false;
+      await fetchStatus();
+      await loadModels();
+      els.cfgGeminiKey.value = "";
+      els.cfgTavilyKey.value = "";
+      els.cfgCfToken.value = "";
+      els.cfgSarvamKey.value = "";
+      els.cfgCompatKey.value = "";
+      els.settingsFeedback.textContent = "Saved locally to .env! You can close this window and start chatting.";
+      els.settingsFeedback.className = "settings-feedback ok";
+    } catch (err) {
+      els.settingsFeedback.textContent = err.message;
+      els.settingsFeedback.className = "settings-feedback err";
+    } finally {
+      els.saveSettingsBtn.disabled = false;
+    }
+  }
+
+  // Events
+  els.providerSelect.addEventListener("change", () => {
+    state.provider = els.providerSelect.value;
+    updateBrainUI();
+    loadModels();
+  });
+
+  els.modelSelect.addEventListener("change", () => {
+    state.model = els.modelSelect.value;
+    updateBrainUI();
+  });
+
+  document.querySelectorAll(".speed-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.speedMode = btn.dataset.speed || "fast";
+      document.querySelectorAll(".speed-btn").forEach((b) => b.classList.toggle("active", b === btn));
+    });
+  });
+
+  els.webSearchToggle.addEventListener("change", () => {
+    state.webSearch = els.webSearchToggle.checked;
+  });
+
+  els.languageSelect.addEventListener("change", () => {
+    state.language = els.languageSelect.value || "en";
+    localStorage.setItem(LANG_KEY, state.language);
+    updateBrainUI();
+  });
+
+  els.autoSpeakToggle.addEventListener("change", () => {
+    state.autoSpeak = els.autoSpeakToggle.checked;
+    localStorage.setItem(AUTO_SPEAK_KEY, state.autoSpeak ? "1" : "0");
+    if (!state.autoSpeak) stopSpeaking();
+  });
+
+  els.personalitySelect.addEventListener("change", () => {
+    state.personality = els.personalitySelect.value || "friendly";
+    localStorage.setItem(VIBE_KEY, state.personality);
+    updateBrainUI();
+  });
+
+  els.modeSelect.addEventListener("change", () => {
+    state.customMode = els.modeSelect.value || "general";
+    localStorage.setItem(MODE_KEY, state.customMode);
+    updateBrainUI();
+  });
+
+  const createPlaceholders = {
+    image: "Describe the image you want NEURON AI to create…",
+    chart: "Describe the bar/line/pie chart (use attached Excel/CSV or give data)…",
+    pdf: "Describe the PDF document you want to create (e.g. Resume, Study Notes, Project Report)…",
+    xlsx: "Describe the Excel sheet (e.g. Monthly Budget with formulas, Marksheet, Sales Tracker)…",
+    pptx: "Describe the PowerPoint presentation (e.g. Solar Energy 7 slides, AI Basics)…",
+    docx: "Describe the Word document you want to create (e.g. Leave Application, Essay, Report)…",
+  };
+  document.querySelectorAll(".create-pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      const kind = pill.dataset.create;
+      els.createMenu.classList.add("hidden");
+      if (state.createKind === kind) {
+        state.createKind = null;
+        pill.classList.remove("active");
+        els.chatInput.placeholder = "Message NEURON AI...";
+      } else {
+        state.createKind = kind;
+        document.querySelectorAll(".create-pill").forEach((b) => b.classList.toggle("active", b === pill));
+        els.chatInput.placeholder = createPlaceholders[kind] || "Describe what to create…";
+        els.chatInput.focus();
+      }
+    });
+  });
+
+  els.createMenuBtn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    els.createMenu.classList.toggle("hidden");
+  });
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#create-menu") && !e.target.closest("#create-menu-btn")) {
+      els.createMenu.classList.add("hidden");
+    }
+  });
+
+  document.querySelectorAll(".tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchSettingsTab(btn.dataset.tab));
+  });
+
+  els.refreshModelsBtn.addEventListener("click", loadModels);
+  els.attachBtn.addEventListener("click", () => els.fileInput.click());
+  els.sidebarUploadBtn.addEventListener("click", () => els.fileInput.click());
+  els.micBtn.addEventListener("click", toggleMic);
+  els.fileInput.addEventListener("change", () => {
+    uploadFiles(els.fileInput.files);
+    els.fileInput.value = "";
+  });
+
+  els.sendBtn.addEventListener("click", () => sendMessage());
+  els.stopBtn.addEventListener("click", () => {
+    if (state.abortCtrl) state.abortCtrl.abort();
+  });
+
+  els.chatInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  });
+  els.chatInput.addEventListener("input", () => {
+    els.chatInput.style.height = "auto";
+    els.chatInput.style.height = `${Math.min(els.chatInput.scrollHeight, 180)}px`;
+  });
+
+  // Ctrl+V Screenshot Paste directly into chat!
+  els.chatInput.addEventListener("paste", (e) => {
+    const items = e.clipboardData?.items || [];
+    const pastedImages = [];
+    for (const item of items) {
+      if (item.type && item.type.startsWith("image/")) {
+        const f = item.getAsFile();
+        if (f) {
+          const ext = item.type.split("/")[1] || "png";
+          const named = new File([f], `screenshot_${Date.now()}.${ext}`, { type: item.type });
+          pastedImages.push(named);
+        }
+      }
+    }
+    if (pastedImages.length) {
+      e.preventDefault();
+      uploadFiles(pastedImages);
+    }
+  });
+
+  els.newChatBtn.addEventListener("click", startNewChat);
+  els.clearChatBtn.addEventListener("click", () => {
+    stopSpeaking();
+    state.messages = [];
+    if (state.activeChatId) {
+      const delId = state.activeChatId;
+      state.chats = state.chats.filter((c) => c.id !== delId);
+      fetch(`/api/chats/${encodeURIComponent(delId)}`, { method: "DELETE" }).catch(() => {});
+      state.activeChatId = null;
+      localStorage.removeItem(activeChatKey());
+      saveChats();
+      renderChatHistory();
+    }
+    renderMessages();
+  });
+
+  document.querySelectorAll(".starter-card").forEach((card) => {
+    card.addEventListener("click", () => sendMessage(card.dataset.prompt));
+  });
+
+  els.openFilesBtn.addEventListener("click", () => openSettings("tab-files"));
+  els.memAddBtn.addEventListener("click", () => {
+    const v = els.memNewInput.value.trim();
+    if (!v) return;
+    state.memory.items = state.memory.items || [];
+    state.memory.items.push(v);
+    els.memNewInput.value = "";
+    renderMemoryModal();
+  });
+  els.memNewInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      els.memAddBtn.click();
+    }
+  });
+  els.saveMemoryBtn.addEventListener("click", saveMemory);
+
+  els.settingsBtn.addEventListener("click", () => openSettings("tab-prefs"));
+  els.bannerSettingsBtn.addEventListener("click", () => openSettings("tab-keys"));
+  els.saveSettingsBtn.addEventListener("click", saveSettings);
+
+  document.querySelectorAll("[data-close]").forEach((el) => {
+    el.addEventListener("click", () => {
+      document.getElementById(el.dataset.close)?.classList.add("hidden");
+    });
+  });
+
+  document.querySelectorAll(".preset-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      els.cfgCompatUrl.value = btn.dataset.url;
+    });
+  });
+
+  els.themeBtn.addEventListener("click", () => {
+    const next = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+    document.documentElement.dataset.theme = next;
+    localStorage.setItem(THEME_KEY, next);
+  });
+
+  // Global drag & drop
+  let dragDepth = 0;
+  window.addEventListener("dragenter", (e) => {
+    e.preventDefault();
+    dragDepth++;
+    els.dropOverlay.classList.remove("hidden");
+  });
+  window.addEventListener("dragover", (e) => e.preventDefault());
+  window.addEventListener("dragleave", (e) => {
+    e.preventDefault();
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) els.dropOverlay.classList.add("hidden");
+  });
+  window.addEventListener("drop", (e) => {
+    e.preventDefault();
+    dragDepth = 0;
+    els.dropOverlay.classList.add("hidden");
+    if (e.dataTransfer?.files?.length) uploadFiles(e.dataTransfer.files);
+  });
+
+  // Auth events
+  els.authTabLogin.addEventListener("click", () => setAuthMode("login"));
+  els.authTabSignup.addEventListener("click", () => setAuthMode("signup"));
+  els.authForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    els.authError.classList.add("hidden");
+    const isSignup = state.authMode === "signup" || state.setupRequired;
+    const endpoint = isSignup ? "/api/auth/register" : "/api/auth/login";
+    const body = {
+      username: els.authUsername.value.trim(),
+      password: els.authPassword.value,
+    };
+    if (isSignup) body.display_name = els.authDisplayName.value.trim();
+
+    els.authSubmitBtn.disabled = true;
+    try {
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Authentication failed");
+      state.user = data.user;
+      state.setupRequired = false;
+      els.authPassword.value = "";
+      await bootWorkspace();
+    } catch (err) {
+      els.authError.textContent = err.message;
+      els.authError.classList.remove("hidden");
+    } finally {
+      els.authSubmitBtn.disabled = false;
+    }
+  });
+
+  els.logoutBtn.addEventListener("click", async () => {
+    stopSpeaking();
+    await fetch("/api/auth/logout", { method: "POST" });
+    state.user = null;
+    state.messages = [];
+    state.chats = [];
+    state.files = [];
+    state.selectedFileIds.clear();
+    els.settingsModal.classList.add("hidden");
+    setAuthMode("login");
+    els.authScreen.classList.remove("hidden");
+  });
+
+  els.adminRefreshBtn.addEventListener("click", loadAdminUsers);
+
+  els.adminSignupToggle.addEventListener("change", async () => {
+    await fetch("/api/admin/signup-mode", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ signup_open: els.adminSignupToggle.checked }),
+    });
+    state.signupOpen = els.adminSignupToggle.checked;
+  });
+
+  els.adminCreateUserBtn.addEventListener("click", async () => {
+    const username = els.adminNewUser.value.trim();
+    const password = els.adminNewPass.value;
+    const display_name = els.adminNewName.value.trim();
+    if (!username || !password) return;
+    const res = await fetch("/api/admin/users", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ username, password, display_name }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      els.adminFeedback.textContent = data.detail || "Could not create user";
+      els.adminFeedback.className = "settings-feedback err";
+      return;
+    }
+    els.adminNewUser.value = "";
+    els.adminNewPass.value = "";
+    els.adminNewName.value = "";
+    els.adminFeedback.textContent = `Created user @${data.user.username}!`;
+    els.adminFeedback.className = "settings-feedback ok";
+    loadAdminUsers();
+  });
+
+  els.chatSearchInput.addEventListener("input", () => {
+    state.chatFilter = els.chatSearchInput.value || "";
+    renderChatHistory();
+  });
+
+  const exportActive = (fmt) => {
+    if (!state.activeChatId) {
+      alert("Start a chat first to export it!");
+      return;
+    }
+    window.location.href = `/api/chats/${encodeURIComponent(state.activeChatId)}/export?fmt=${fmt}`;
+  };
+  els.exportMdBtn.addEventListener("click", () => exportActive("md"));
+  els.exportPdfBtn.addEventListener("click", () => exportActive("pdf"));
+
+  els.voiceCallBtn.addEventListener("click", startVoiceCall);
+  els.voiceEndBtn.addEventListener("click", endVoiceCall);
+  els.voiceMuteBtn.addEventListener("click", () => {
+    state.voiceMuted = !state.voiceMuted;
+    els.voiceMuteBtn.textContent = state.voiceMuted ? "🔇 Unmute" : "🎤 Mute";
+    if (state.voiceMuted && state.callRec) {
+      try { state.callRec.stop(); } catch {}
+    } else if (!state.voiceMuted && state.inVoiceCall) {
+      startVoiceCallLoop();
+    }
+  });
+
+  els.remAddBtn.addEventListener("click", async () => {
+    const text = els.remTextInput.value.trim();
+    const dtVal = els.remTimeInput.value;
+    if (!text) return;
+    const dueAt = dtVal ? Math.floor(new Date(dtVal).getTime() / 1000) : Math.floor(Date.now() / 1000) + 600;
+    const res = await fetch("/api/reminders", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, due_at: dueAt }),
+    });
+    if (res.ok) {
+      els.remTextInput.value = "";
+      els.remTimeInput.value = "";
+      loadReminders();
+    }
+  });
+
+  // Register PWA service worker
+  if ("serviceWorker" in navigator) {
+    navigator.serviceWorker.register("/static/sw.js").catch(() => {});
+  }
+
+  // Boot
+  (async function init() {
+    const savedTheme = localStorage.getItem(THEME_KEY);
+    if (savedTheme) document.documentElement.dataset.theme = savedTheme;
+    const savedVibe = localStorage.getItem(VIBE_KEY);
+    if (savedVibe && ["friendly", "romantic", "professional", "concise"].includes(savedVibe)) {
+      state.personality = savedVibe;
+      els.personalitySelect.value = savedVibe;
+    }
+    const savedMode = localStorage.getItem(MODE_KEY);
+    if (savedMode && ["general", "coder", "study", "writer", "translator", "interview"].includes(savedMode)) {
+      state.customMode = savedMode;
+      els.modeSelect.value = savedMode;
+    }
+    const savedAutoSpeak = localStorage.getItem(AUTO_SPEAK_KEY) === "1";
+    state.autoSpeak = savedAutoSpeak;
+    els.autoSpeakToggle.checked = savedAutoSpeak;
+
+    try {
+      const res = await fetch("/api/auth/me");
+      const data = await res.json();
+      state.setupRequired = Boolean(data.setup_required);
+      state.signupOpen = data.signup_open !== false;
+      if (data.authenticated && data.user) {
+        state.user = data.user;
+        await bootWorkspace();
+      } else {
+        setAuthMode(state.setupRequired ? "signup" : "login");
+        els.authScreen.classList.remove("hidden");
+      }
+    } catch {
+      setAuthMode("login");
+      els.authScreen.classList.remove("hidden");
+    }
+  })();
+})();
