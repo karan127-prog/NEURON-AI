@@ -220,6 +220,7 @@ def _run_generation(
     owner: Optional[str] = None,
 ) -> Dict[str, Any]:
     kind = (kind or "").strip().lower()
+    unique_tag = uuid.uuid4().hex[:8]
     if kind == "chart":
         doc_context, _ = select_relevant_context(attached_files, prompt, max_total_chars=30000)
         spec_prompt = build_chart_spec_prompt(prompt)
@@ -266,7 +267,6 @@ def _run_generation(
 
     lang = language if language in INDIAN_LANGUAGES else "en"
     lang_label = INDIAN_LANGUAGES[lang]
-    unique_tag = uuid.uuid4().hex[:8]
 
     if kind == "image":
         slug = _safe_slug(prompt[:40], "neuron_image")
@@ -426,6 +426,11 @@ def _set_session_cookie(response: Response, token: str) -> None:
         max_age=SESSION_TTL_SECONDS,
         path="/",
     )
+
+
+@app.get("/api/health")
+def api_health() -> Dict[str, str]:
+    return {"status": "ok", "app": "NEURON AI"}
 
 
 @app.get("/")

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
@@ -26,7 +27,11 @@ def _get_fernet() -> Fernet:
 
     env_key = os.getenv("DB_ENCRYPTION_KEY", "").strip()
     if env_key:
-        _FERNET_CACHE = Fernet(env_key.encode("utf-8"))
+        try:
+            _FERNET_CACHE = Fernet(env_key.encode("utf-8"))
+        except ValueError:
+            derived = base64.urlsafe_b64encode(hashlib.sha256(env_key.encode("utf-8")).digest())
+            _FERNET_CACHE = Fernet(derived)
         return _FERNET_CACHE
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
