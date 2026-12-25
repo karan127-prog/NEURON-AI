@@ -257,6 +257,12 @@
     guestSettingsBtn: document.getElementById("guest-settings-btn"),
     guestQuotaPill: document.getElementById("guest-quota-pill"),
     whatCanYouDoBtn: document.getElementById("what-can-you-do-btn"),
+    nameOnboardModal: document.getElementById("name-onboard-modal"),
+    nameOnboardForm: document.getElementById("name-onboard-form"),
+    onboardNameInput: document.getElementById("onboard-name-input"),
+    onboardError: document.getElementById("onboard-error"),
+    onboardSubmitBtn: document.getElementById("onboard-submit-btn"),
+    welcomeHeading: document.querySelector("#welcome-view h1"),
     userAvatar: document.getElementById("user-avatar"),
     userDisplayName: document.getElementById("user-display-name"),
     userRoleBadge: document.getElementById("user-role-badge"),
@@ -783,6 +789,7 @@
     localStorage.removeItem(activeChatKey());
     renderChatHistory();
     renderMessages();
+    updateWelcomeGreeting();
     updateChatLockUI();
     els.chatInput.focus();
   }
@@ -2074,6 +2081,49 @@
     els.voiceCallOverlay.classList.add("hidden");
   }
 
+  function getFirstName(user) {
+    const raw = (user?.display_name || "").trim();
+    if (!raw || ["user", "google user", "github user", "facebook user", "x user"].includes(raw.toLowerCase())) {
+      return "";
+    }
+    return raw.split(/\s+/)[0];
+  }
+
+  function updateWelcomeGreeting() {
+    if (!els.welcomeHeading) return;
+    if (!state.user) {
+      els.welcomeHeading.textContent = "Where should we begin?";
+      return;
+    }
+    const first = getFirstName(state.user);
+    if (!first) {
+      els.welcomeHeading.textContent = "Where should we begin?";
+      return;
+    }
+    const hr = new Date().getHours();
+    const greetings =
+      hr < 12
+        ? [`Good morning, ${first}`, `Hey ${first}, where should we begin?`]
+        : hr < 17
+        ? [`Good afternoon, ${first}`, `Hey ${first}, where should we begin?`]
+        : [`Good evening, ${first}`, `Hey ${first}, where should we begin?`];
+    const idx = Math.floor(Math.random() * greetings.length);
+    els.welcomeHeading.textContent = greetings[idx];
+  }
+
+  function maybeOpenNameOnboard() {
+    if (!state.user || state.user.onboarded || !els.nameOnboardModal) return;
+    const raw = (state.user.display_name || "").trim();
+    const isGeneric =
+      !raw ||
+      ["user", "google user", "github user", "facebook user", "x user"].includes(raw.toLowerCase()) ||
+      /^(go|gi|fa|tw|em)_/i.test(raw);
+    els.onboardError?.classList.add("hidden");
+    if (els.onboardNameInput) els.onboardNameInput.value = isGeneric ? "" : raw;
+    els.nameOnboardModal.classList.remove("hidden");
+    setTimeout(() => els.onboardNameInput?.focus(), 60);
+  }
+
   function applyUserRoleUI() {
     const u = state.user;
     if (!u) return;
@@ -2105,6 +2155,7 @@
     document.querySelectorAll(".authed-only").forEach((el) => el.classList.toggle("hidden", isGuest));
     if (isGuest) {
       updateGuestQuotaUI();
+      updateWelcomeGreeting();
       if (!state.messages.length) {
         els.mainPanel?.classList.add("home-empty");
         els.welcomeView?.classList.remove("hidden");
@@ -2255,7 +2306,9 @@
   async function bootWorkspace() {
     applyUserRoleUI();
     updateGuestUI();
+    updateWelcomeGreeting();
     els.authScreen.classList.add("hidden");
+    maybeOpenNameOnboard();
     await loadChatsFromServer();
     renderChatHistory();
     renderMessages();
@@ -2758,6 +2811,37 @@
       els.authError.classList.remove("hidden");
     } finally {
       els.authSubmitBtn.disabled = false;
+    }
+  });
+
+  els.nameOnboardForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = (els.onboardNameInput?.value || "").trim();
+    els.onboardError.classList.add("hidden");
+    if (!name) {
+      els.onboardError.textContent = "Please enter your name.";
+      els.onboardError.classList.remove("hidden");
+      return;
+    }
+    els.onboardSubmitBtn.disabled = true;
+    try {
+      const res = await fetch("/api/auth/profile", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ display_name: name }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Could not save your name.");
+      state.user = data.user;
+      applyUserRoleUI();
+      updateWelcomeGreeting();
+      els.nameOnboardModal.classList.add("hidden");
+      els.chatInput?.focus();
+    } catch (err) {
+      els.onboardError.textContent = err.message;
+      els.onboardError.classList.remove("hidden");
+    } finally {
+      els.onboardSubmitBtn.disabled = false;
     }
   });
 

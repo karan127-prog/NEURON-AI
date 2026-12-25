@@ -341,6 +341,7 @@ def init_db() -> None:
             _ensure_column(conn, "users", "phone", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "users", "oauth_provider", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "users", "oauth_id", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, "users", "onboarded", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column(conn, "chats", "pinned", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column(conn, "chats", "locked", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column(conn, "chats", "folder", "TEXT NOT NULL DEFAULT ''")

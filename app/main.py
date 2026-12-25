@@ -31,6 +31,7 @@ from app.auth import (
     require_admin,
     require_user,
     set_chat_lock_pin,
+    update_user_profile,
     verify_chat_lock_pin,
 )
 from app.oauth import (
@@ -422,6 +423,10 @@ class EmailOtpVerifyRequest(BaseModel):
     code: str = Field(..., min_length=4, max_length=8)
 
 
+class ProfileUpdateRequest(BaseModel):
+    display_name: str = Field(..., min_length=1, max_length=50)
+
+
 class AuthRegisterRequest(BaseModel):
     username: str
     password: str
@@ -583,12 +588,12 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "2.8.0"
-APP_UPDATE_NOTES = "Try NEURON AI without login — 4 free guest messages before sign-in!"
+APP_VERSION = "2.9.0"
+APP_UPDATE_NOTES = "Personal name onboarding — NEURON AI now remembers & greets you by name!"
 APP_CHANGELOG = [
-    "Guests can now chat with NEURON AI right away for up to 4 free messages without logging in.",
-    "Server-enforced 4-message trial counter keeps accounts & API quota safe.",
-    "Clean 'free messages left' indicator appears below the composer when logged out.",
+    "New sign-ups are asked 'What should I call you?' right after joining.",
+    "Personalized welcome greeting with your name every time you open a new chat.",
+    "NEURON AI warmly greets and addresses you by name inside conversations.",
 ]
 
 
@@ -714,6 +719,15 @@ def api_email_verify_code(payload: EmailOtpVerifyRequest, response: Response) ->
         )
         _set_session_cookie(response, res["token"])
         return {"user": res["user"]}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.patch("/api/auth/profile")
+def api_update_profile(payload: ProfileUpdateRequest, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    try:
+        updated = update_user_profile(user["username"], payload.display_name)
+        return {"user": updated}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -1593,6 +1607,16 @@ def api_chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse
         vibe = payload.personality if payload.personality in {"friendly", "romantic", "professional", "concise"} else "friendly"
         cmode = payload.custom_mode if payload.custom_mode in CUSTOM_MODES else "general"
         mem_text = "" if is_guest else _memory_prompt_text(user)
+        if not is_guest:
+            u_name = (user.get("display_name") or "").strip()
+            if u_name and u_name.lower() not in {"user", "google user", "github user", "facebook user", "x user"}:
+                first_name = u_name.split()[0]
+                name_prompt = (
+                    f"The signed-in user's name is {u_name} (first name: {first_name}). "
+                    f"Greet them warmly by their first name when starting a conversation or when they say hi/hello, "
+                    f"and address them naturally by name when helpful without overusing it."
+                )
+                mem_text = f"{name_prompt}\n\n{mem_text}".strip()
         history_slice = [m.model_dump() for m in (payload.history[-6:] if is_guest else payload.history)]
         try:
             for ev in stream_reply(

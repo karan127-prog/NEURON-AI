@@ -15,7 +15,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=40" />
+  <link rel="stylesheet" href="/static/styles.css?v=41" />
 </head>
 <body>
   <!-- Native-style App Launch Splash Screen -->
@@ -107,6 +107,21 @@
       <p class="auth-legal">
         By continuing, you agree to our <a href="/privacy">Privacy Policy</a>.
       </p>
+    </div>
+  </div>
+
+  <!-- First-Time Name Onboarding Popup -->
+  <div id="name-onboard-modal" class="auth-screen hidden" role="dialog" aria-modal="true" aria-labelledby="onboard-title">
+    <div class="auth-card">
+      <h2 id="onboard-title">What should I call you?</h2>
+      <p class="auth-sub">I'll greet you by your name every time we start a new chat.</p>
+      <form id="name-onboard-form" class="auth-form">
+        <div class="form-group">
+          <input id="onboard-name-input" type="text" maxlength="50" class="auth-pill-input" placeholder="Your name (e.g. Karan)" required autocomplete="name" aria-label="Your name" />
+        </div>
+        <div id="onboard-error" class="settings-feedback err hidden"></div>
+        <button id="onboard-submit-btn" type="submit" class="auth-continue-btn">Continue</button>
+      </form>
     </div>
   </div>
 
@@ -760,6 +775,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=40"></script>
+  <script src="/static/app.js?v=41"></script>
 </body>
 </html>
