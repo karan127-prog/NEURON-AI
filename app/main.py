@@ -494,8 +494,8 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-APP_VERSION = "2.2.4"
-APP_UPDATE_NOTES = "Smoother fullscreen Android app launch (cached assetlinks, no URL-bar flash on Privacy/Export)."
+APP_VERSION = "2.2.5"
+APP_UPDATE_NOTES = "True word-by-word streaming synced with live female voice + unbuffered stream headers."
 
 
 @app.get("/api/health")
@@ -1235,6 +1235,8 @@ def api_chat_stream(payload: ChatRequest, user: Dict[str, Any] = Depends(require
     deduped_sources = list(dict.fromkeys(sources))
 
     def event_gen():
+        # Flush an immediate tiny frame so reverse proxies (Render/nginx) don't buffer the stream
+        yield json.dumps({"type": "start"}) + "\n"
         t0 = time.perf_counter()
         ttft_ms: Optional[int] = None
         used_model = payload.model or "auto"
@@ -1312,5 +1314,10 @@ def api_chat_stream(payload: ChatRequest, user: Dict[str, Any] = Depends(require
     return StreamingResponse(
         event_gen(),
         media_type="application/x-ndjson",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+            "Content-Encoding": "identity",
+            "Connection": "keep-alive",
+        },
     )

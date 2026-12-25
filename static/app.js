@@ -901,7 +901,7 @@
     return blob;
   }
 
-  function createLiveSpeechQueue(msgIdx) {
+  function createLiveSpeechQueue(msgIdx, onAudioStart) {
     const runId = (state._ttsRunId || 0) + 1;
     state._ttsRunId = runId;
     state.speakingMsgIdx = msgIdx;
@@ -909,11 +909,12 @@
     const queue = []; // array of Promise<Blob>
     let playing = false;
     let ended = false;
+    let startedOnce = false;
 
     const enqueueChunk = (rawChunk) => {
       const clean = stripMarkdownForSpeech(rawChunk).trim();
       if (!clean) return;
-      queue.push(fetchTtsBlob(clean));
+      queue.push({ promise: fetchTtsBlob(clean), text: clean });
       pump();
     };
 
@@ -922,16 +923,44 @@
       playing = true;
       try {
         while (queue.length && state._ttsRunId === runId) {
-          const blob = await queue.shift();
+          const item = queue.shift();
+          let blob;
+          try {
+            blob = await item.promise;
+          } catch {
+            if (!startedOnce && onAudioStart) {
+              startedOnce = true;
+              onAudioStart();
+            }
+            continue;
+          }
           if (state._ttsRunId !== runId) return;
           const url = URL.createObjectURL(blob);
           const audio = new Audio(url);
           state.audioUrl = url;
           state.audioEl = audio;
           await new Promise((resolve) => {
+            audio.onplaying = () => {
+              if (!startedOnce && onAudioStart) {
+                startedOnce = true;
+                onAudioStart();
+              }
+            };
             audio.onended = resolve;
-            audio.onerror = resolve;
-            audio.play().catch(resolve);
+            audio.onerror = () => {
+              if (!startedOnce && onAudioStart) {
+                startedOnce = true;
+                onAudioStart();
+              }
+              resolve();
+            };
+            audio.play().catch(() => {
+              if (!startedOnce && onAudioStart) {
+                startedOnce = true;
+                onAudioStart();
+              }
+              resolve();
+            });
           });
           URL.revokeObjectURL(url);
           if (state.audioUrl === url) state.audioUrl = null;
@@ -951,15 +980,19 @@
       pushText(delta) {
         if (state._ttsRunId !== runId) return;
         pending += delta;
-        // Start speaking Sentence 1 right away while Gemini is still typing the rest!
-        const m = pending.match(/^([\s\S]{20,}?[.!?।\n]+)\s+([\s\S]*)$/);
+        // Fire FIRST chunk quickly (even on comma or ~42 chars) so voice starts right away!
+        const firstMode = !startedOnce && queue.length === 0;
+        const m = firstMode
+          ? pending.match(/^([\s\S]{14,}?[,;.!?।\n]+)\s+([\s\S]*)$/)
+          : pending.match(/^([\s\S]{28,}?[.!?।\n]+)\s+([\s\S]*)$/);
         if (m) {
           enqueueChunk(m[1]);
           pending = m[2];
-        } else if (pending.length > 160) {
-          const cut = pending.lastIndexOf(",", 150);
-          if (cut > 45) {
-            enqueueChunk(pending.slice(0, cut + 1));
+        } else if (pending.length > (firstMode ? 52 : 160)) {
+          const maxCut = firstMode ? 48 : 148;
+          const cut = pending.lastIndexOf(" ", maxCut);
+          if (cut > 16) {
+            enqueueChunk(pending.slice(0, cut));
             pending = pending.slice(cut + 1);
           }
         }
@@ -970,6 +1003,10 @@
           enqueueChunk(pending);
           pending = "";
         } else if (!playing && !queue.length && state._ttsRunId === runId) {
+          if (!startedOnce && onAudioStart) {
+            startedOnce = true;
+            onAudioStart();
+          }
           stopSpeaking();
           renderMessages();
         }
@@ -1492,6 +1529,8 @@
       streaming: true,
     };
 
+    let typeTimer = null;
+    let audioReleaseFallback = null;
     try {
       const res = await fetch("/api/chat/stream", {
         method: "POST",
@@ -1520,7 +1559,57 @@
       }
 
       state.messages.push(assistantMsg);
-      const liveSpeech = state.autoSpeak ? createLiveSpeechQueue(state.messages.indexOf(assistantMsg)) : null;
+      const wordQueue = [];
+      let typewriterDone = false;
+      let streamFinished = false;
+      let fullStreamText = "";
+      let audioStarted = !state.autoSpeak; // When autoSpeak is ON, hold word reveal briefly until first voice audio plays!
+
+      // Safety fallback: never wait more than 1.8s before starting word reveal even if audio is slow
+      audioReleaseFallback = state.autoSpeak
+        ? setTimeout(() => {
+            audioStarted = true;
+            kickTypewriter();
+          }, 1800)
+        : null;
+
+      const kickTypewriter = () => {
+        if (typeTimer || !audioStarted) return;
+        const step = () => {
+          typeTimer = null;
+          if (!wordQueue.length) {
+            if (streamFinished) {
+              typewriterDone = true;
+              delete assistantMsg.streaming;
+              setBusyUI(false);
+              syncActiveChat();
+              renderMessages();
+            }
+            return;
+          }
+          // Reveal 1 word at a time — paced to match spoken voice when autoSpeak is ON!
+          const nextWord = wordQueue.shift();
+          assistantMsg.content += nextWord;
+          renderMessages();
+          let delay = 22;
+          if (state.autoSpeak) {
+            delay = wordQueue.length > 40 ? 95 : 135;
+          } else {
+            delay = wordQueue.length > 50 ? 12 : wordQueue.length > 20 ? 18 : 26;
+          }
+          typeTimer = setTimeout(step, delay);
+        };
+        step();
+      };
+
+      const liveSpeech = state.autoSpeak
+        ? createLiveSpeechQueue(state.messages.indexOf(assistantMsg), () => {
+            if (audioReleaseFallback) clearTimeout(audioReleaseFallback);
+            audioStarted = true;
+            kickTypewriter();
+          })
+        : null;
+
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
@@ -1554,9 +1643,13 @@
           }
           if (evt.type === "chunk") {
             const delta = evt.text || "";
-            assistantMsg.content += delta;
-            if (liveSpeech && delta) liveSpeech.pushText(delta);
-            scheduleRender();
+            if (delta) {
+              fullStreamText += delta;
+              if (liveSpeech) liveSpeech.pushText(delta);
+              const tokens = delta.match(/\S+\s*|\s+/g) || [delta];
+              for (const tok of tokens) wordQueue.push(tok);
+              kickTypewriter();
+            }
           } else if (evt.type === "generated") {
             assistantMsg.generatedFile = evt.file;
             scheduleRender();
@@ -1578,15 +1671,37 @@
         }
       }
 
-      delete assistantMsg.streaming;
       if (streamError) {
-        if (!assistantMsg.content) {
+        if (!fullStreamText) {
           assistantMsg.content = `**Could not generate a reply:** ${streamError}`;
           assistantMsg.isError = true;
         } else {
-          assistantMsg.content += `\n\n> ⚠️ ${streamError}`;
+          wordQueue.push(`\n\n> ⚠️ ${streamError}`);
         }
       }
+      streamFinished = true;
+      if (liveSpeech) liveSpeech.flush();
+      if (!audioStarted) {
+        // Wait at most 1.8s fallback timer; kick typewriter when ready
+        kickTypewriter();
+      } else if (!wordQueue.length && !typeTimer) {
+        typewriterDone = true;
+      } else {
+        kickTypewriter();
+      }
+      // Wait for word-by-word animation to finish before releasing busy flag cleanly
+      if (!typewriterDone && !assistantMsg.isError) {
+        await new Promise((resolve) => {
+          const check = () => {
+            if (typewriterDone || !state.abortCtrl) resolve();
+            else setTimeout(check, 60);
+          };
+          check();
+        });
+      }
+      if (audioReleaseFallback) clearTimeout(audioReleaseFallback);
+      if (typeTimer) clearTimeout(typeTimer);
+      delete assistantMsg.streaming;
     } catch (err) {
       delete assistantMsg.streaming;
       if (err.name === "AbortError") {
@@ -1603,18 +1718,12 @@
         });
       }
     } finally {
+      if (audioReleaseFallback) clearTimeout(audioReleaseFallback);
+      if (typeTimer) clearTimeout(typeTimer);
       state.abortCtrl = null;
       setBusyUI(false);
       syncActiveChat();
       renderMessages();
-      if (state.autoSpeak && assistantMsg.content && !assistantMsg.isError) {
-        const lastIdx = state.messages.indexOf(assistantMsg);
-        if (state._liveSpeechQueue && state._liveSpeechQueue.msgIdx === lastIdx) {
-          state._liveSpeechQueue.flush();
-        } else if (lastIdx >= 0) {
-          toggleSpeak(assistantMsg.content, lastIdx);
-        }
-      }
     }
   }
 
