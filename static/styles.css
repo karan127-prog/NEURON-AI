@@ -1704,6 +1704,28 @@ html, body {
 .auth-continue-btn:hover { background: #e5e5e5; }
 .auth-continue-btn:active { transform: scale(0.985); }
 
+.auth-code-input {
+  text-align: center;
+  letter-spacing: 0.35em;
+  font-family: var(--font-mono);
+  font-size: 1.05rem;
+}
+.auth-code-links {
+  display: flex;
+  justify-content: space-between;
+  padding: 0 6px;
+}
+.auth-link-btn {
+  background: transparent;
+  border: none;
+  color: #a3a3a3;
+  font-size: 0.78rem;
+  font-weight: 500;
+  cursor: pointer;
+  padding: 2px 4px;
+}
+.auth-link-btn:hover { color: #ffffff; text-decoration: underline; }
+
 .auth-legal {
   margin: 4px 0 0;
   text-align: center;

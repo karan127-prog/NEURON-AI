@@ -34,8 +34,10 @@ from app.auth import (
 )
 from app.oauth import (
     build_oauth_authorize_url,
+    create_and_send_email_otp,
     exchange_oauth_code,
     get_oauth_availability,
+    verify_email_otp,
     verify_oauth_state,
 )
 from app.charts import build_chart_spec_prompt, create_chart_png
@@ -400,6 +402,21 @@ class SettingsRequest(BaseModel):
     FACEBOOK_APP_SECRET: Optional[str] = None
     TWITTER_CLIENT_ID: Optional[str] = None
     TWITTER_CLIENT_SECRET: Optional[str] = None
+    RESEND_API_KEY: Optional[str] = None
+    EMAIL_FROM: Optional[str] = None
+    SMTP_HOST: Optional[str] = None
+    SMTP_PORT: Optional[str] = None
+    SMTP_USER: Optional[str] = None
+    SMTP_PASS: Optional[str] = None
+
+
+class EmailOtpSendRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=254)
+
+
+class EmailOtpVerifyRequest(BaseModel):
+    email: str = Field(..., min_length=5, max_length=254)
+    code: str = Field(..., min_length=4, max_length=8)
 
 
 class AuthRegisterRequest(BaseModel):
@@ -536,12 +553,12 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-APP_VERSION = "2.7.0"
-APP_UPDATE_NOTES = "Fresh ChatGPT-style home screen and sleek Log in or sign up popup modal!"
+APP_VERSION = "2.7.1"
+APP_UPDATE_NOTES = "Simplified login modal: Email address + Google, GitHub, Facebook & X only!"
 APP_CHANGELOG = [
-    "New centered 'Where should we begin?' home layout with floating pill composer and 'What can you do?' chip.",
-    "New ChatGPT-style 'Log in or sign up' popup modal with Continue with Google, GitHub, Facebook & X buttons.",
-    "Logged-out guest preview with top-right Log in / Sign up for free pills and clean sidebar promo card.",
+    "Removed username & password fields from the login popup for a clean ChatGPT-style experience.",
+    "Added passwordless 6-digit Email OTP login (free via Resend API or Gmail SMTP).",
+    "Google, GitHub, Facebook & X buttons stay front and center.",
 ]
 
 
@@ -634,6 +651,31 @@ def api_oauth_callback(provider: str, request: Request, code: str = "", state: s
         return resp
     except Exception as e:
         return RedirectResponse(url=f"/?auth_error={quote(str(e)[:180])}", status_code=302)
+
+
+@app.post("/api/auth/email/send-code")
+def api_email_send_code(payload: EmailOtpSendRequest) -> Dict[str, Any]:
+    try:
+        return create_and_send_email_otp(payload.email)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/auth/email/verify-code")
+def api_email_verify_code(payload: EmailOtpVerifyRequest, response: Response) -> Dict[str, Any]:
+    try:
+        email = verify_email_otp(payload.email, payload.code)
+        default_name = email.split("@")[0].replace(".", " ").replace("_", " ").title()[:40] or "User"
+        res = login_or_register_external(
+            provider="email",
+            oauth_id=email,
+            email=email,
+            display_name=default_name,
+        )
+        _set_session_cookie(response, res["token"])
+        return {"user": res["user"]}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.post("/api/auth/register")

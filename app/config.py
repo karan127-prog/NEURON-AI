@@ -36,6 +36,12 @@ ALLOWED_ENV_KEYS = {
     "FACEBOOK_APP_SECRET",
     "TWITTER_CLIENT_ID",
     "TWITTER_CLIENT_SECRET",
+    "RESEND_API_KEY",
+    "EMAIL_FROM",
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "SMTP_USER",
+    "SMTP_PASS",
 }
 
 DEFAULT_OPENAI_COMPAT_URL = "https://integrate.api.nvidia.com/v1"
@@ -84,6 +90,12 @@ def get_settings() -> Dict[str, str]:
         "FACEBOOK_APP_SECRET": os.getenv("FACEBOOK_APP_SECRET", "").strip(),
         "TWITTER_CLIENT_ID": os.getenv("TWITTER_CLIENT_ID", "").strip(),
         "TWITTER_CLIENT_SECRET": os.getenv("TWITTER_CLIENT_SECRET", "").strip(),
+        "RESEND_API_KEY": os.getenv("RESEND_API_KEY", "").strip(),
+        "EMAIL_FROM": os.getenv("EMAIL_FROM", "").strip(),
+        "SMTP_HOST": os.getenv("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com",
+        "SMTP_PORT": os.getenv("SMTP_PORT", "465").strip() or "465",
+        "SMTP_USER": os.getenv("SMTP_USER", "").strip(),
+        "SMTP_PASS": os.getenv("SMTP_PASS", "").strip(),
     }
 
 
@@ -133,6 +145,7 @@ def get_public_status() -> Dict[str, Any]:
             "github": bool(s["GITHUB_CLIENT_ID"] and s["GITHUB_CLIENT_SECRET"]),
             "facebook": bool(s["FACEBOOK_APP_ID"] and s["FACEBOOK_APP_SECRET"]),
             "twitter": bool(s["TWITTER_CLIENT_ID"] and s["TWITTER_CLIENT_SECRET"]),
+            "email_otp": bool(s["RESEND_API_KEY"] or (s["SMTP_USER"] and s["SMTP_PASS"])),
         },
     }
 
@@ -149,6 +162,7 @@ def update_settings(updates: Dict[str, str]) -> Dict[str, Any]:
         if key in {
             "GEMINI_API_KEY", "TAVILY_API_KEY", "CF_API_TOKEN", "SARVAM_API_KEY", "OPENAI_COMPAT_API_KEY",
             "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_SECRET", "FACEBOOK_APP_SECRET", "TWITTER_CLIENT_SECRET",
+            "RESEND_API_KEY", "SMTP_PASS",
         } and cleaned == "":
             continue
         if cleaned == "__CLEAR__":

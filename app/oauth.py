@@ -2,19 +2,29 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import hmac
+import re
 import secrets
+import smtplib
 import time
-from typing import Dict, Optional, Tuple
+from email.message import EmailMessage
+from typing import Any, Dict, Optional, Tuple
 from urllib.parse import urlencode
 
 import httpx
 
 from app.config import get_settings
+from app.db import get_conn, log_event
 
 # Ephemeral CSRF state tokens for OAuth flows (10-minute TTL)
 # Value: (provider, expires_at, pkce_code_verifier)
 _OAUTH_STATES: Dict[str, Tuple[str, float, str]] = {}
 _OAUTH_STATE_TTL = 600
+_EMAIL_OTP_TTL = 5 * 60
+_EMAIL_OTP_COOLDOWN = 30
+_EMAIL_OTP_MAX_ATTEMPTS = 5
+_EMAIL_OTP_ROUNDS = 100_000
+_EMAIL_RE = re.compile(r"^[a-zA-Z0-9._%+\-]+@[a-zA-Z0-9.\-]+\.[a-zA-Z]{2,}$")
 
 
 def _issue_oauth_state(provider: str, code_verifier: str = "") -> str:
@@ -44,6 +54,7 @@ def get_oauth_availability() -> Dict[str, bool]:
         "github": bool(s.get("GITHUB_CLIENT_ID") and s.get("GITHUB_CLIENT_SECRET")),
         "facebook": bool(s.get("FACEBOOK_APP_ID") and s.get("FACEBOOK_APP_SECRET")),
         "twitter": bool(s.get("TWITTER_CLIENT_ID") and s.get("TWITTER_CLIENT_SECRET")),
+        "email_otp": bool(s.get("RESEND_API_KEY") or (s.get("SMTP_USER") and s.get("SMTP_PASS"))),
     }
 
 
@@ -248,3 +259,158 @@ def exchange_oauth_code(provider: str, code: str, redirect_uri: str, code_verifi
             }
 
     raise ValueError(f"Unsupported OAuth provider: {provider}")
+
+
+# ---------------------------------------------------------------------------
+# Free Email OTP Verification (Resend API or Gmail/SMTP App Password)
+# ---------------------------------------------------------------------------
+def normalize_email(raw_email: str) -> str:
+    email = (raw_email or "").strip().lower()
+    if not email or len(email) > 254 or not _EMAIL_RE.match(email):
+        raise ValueError("Please enter a valid email address.")
+    return email
+
+
+def _hash_email_otp(otp: str, salt_hex: str) -> str:
+    return hashlib.pbkdf2_hmac(
+        "sha256", otp.encode("utf-8"), bytes.fromhex(salt_hex), _EMAIL_OTP_ROUNDS
+    ).hex()
+
+
+def _send_email_otp_message(email: str, otp: str) -> str:
+    s = get_settings()
+    subject = f"{otp} is your NEURON AI login code"
+    text_body = (
+        f"Your NEURON AI login code is: {otp}\n\n"
+        "This code expires in 5 minutes. If you didn't request this, you can safely ignore this email."
+    )
+    html_body = (
+        "<div style='font-family:system-ui,sans-serif;max-width:440px;margin:0 auto;padding:24px;"
+        "background:#141414;color:#f5f5f5;border-radius:16px;border:1px solid #2e2e2e;'>"
+        "<h2 style='margin:0 0 8px;font-weight:600;'>NEURON AI</h2>"
+        "<p style='color:#a3a3a3;margin:0 0 18px;'>Use this code to log in or sign up:</p>"
+        f"<div style='font-size:32px;letter-spacing:8px;font-weight:700;padding:14px;text-align:center;"
+        f"background:#0a0a0a;border:1px solid #404040;border-radius:12px;'>{otp}</div>"
+        "<p style='color:#8c8c8c;font-size:12px;margin:16px 0 0;'>Expires in 5 minutes. Never share this code.</p>"
+        "</div>"
+    )
+
+    resend_key = s.get("RESEND_API_KEY", "").strip()
+    if resend_key:
+        sender = s.get("EMAIL_FROM", "").strip() or "NEURON AI <onboarding@resend.dev>"
+        with httpx.Client(timeout=12.0) as client:
+            r = client.post(
+                "https://api.resend.com/emails",
+                headers={"Authorization": f"Bearer {resend_key}", "Content-Type": "application/json"},
+                json={"from": sender, "to": [email], "subject": subject, "text": text_body, "html": html_body},
+            )
+            if r.status_code >= 400:
+                raise ValueError("Could not send verification email right now. Please try another sign-in option.")
+            return "resend"
+
+    smtp_user = s.get("SMTP_USER", "").strip()
+    smtp_pass = s.get("SMTP_PASS", "").strip()
+    if smtp_user and smtp_pass:
+        host = s.get("SMTP_HOST", "smtp.gmail.com").strip() or "smtp.gmail.com"
+        port = int(s.get("SMTP_PORT", "465").strip() or "465")
+        sender = s.get("EMAIL_FROM", "").strip() or smtp_user
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = sender
+        msg["To"] = email
+        msg.set_content(text_body)
+        msg.add_alternative(html_body, subtype="html")
+        try:
+            if port == 465:
+                with smtplib.SMTP_SSL(host, port, timeout=12) as srv:
+                    srv.login(smtp_user, smtp_pass)
+                    srv.send_message(msg)
+            else:
+                with smtplib.SMTP(host, port, timeout=12) as srv:
+                    srv.starttls()
+                    srv.login(smtp_user, smtp_pass)
+                    srv.send_message(msg)
+            return "smtp"
+        except Exception:
+            raise ValueError("Could not send verification email right now. Please try another sign-in option.")
+
+    raise ValueError("Email sign-in is currently unavailable. Please continue with Google, GitHub, Facebook, or X.")
+
+
+def create_and_send_email_otp(raw_email: str) -> Dict[str, Any]:
+    email = normalize_email(raw_email)
+    key = f"email:{email}"
+    now = int(time.time())
+
+    if not get_oauth_availability()["email_otp"]:
+        raise ValueError("Email sign-in is currently unavailable. Please continue with Google, GitHub, Facebook, or X.")
+
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT last_sent_at FROM otp_codes WHERE phone=?", (key,)).fetchone()
+        if row and (now - int(row["last_sent_at"])) < _EMAIL_OTP_COOLDOWN:
+            wait = _EMAIL_OTP_COOLDOWN - (now - int(row["last_sent_at"]))
+            raise ValueError(f"Please wait {wait}s before requesting another code.")
+
+        otp = str(secrets.randbelow(900000) + 100000)
+        salt = secrets.token_hex(16)
+        code_hash = _hash_email_otp(otp, salt)
+        provider = _send_email_otp_message(email, otp)
+
+        conn.execute(
+            """
+            INSERT INTO otp_codes (phone, code_hash, salt, expires_at, attempts, last_sent_at)
+            VALUES (?, ?, ?, ?, 0, ?)
+            ON CONFLICT(phone) DO UPDATE SET
+                code_hash=excluded.code_hash,
+                salt=excluded.salt,
+                expires_at=excluded.expires_at,
+                attempts=0,
+                last_sent_at=excluded.last_sent_at
+            """,
+            (key, code_hash, salt, now + _EMAIL_OTP_TTL, now),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    log_event("system", "email_otp_sent", f"via={provider}")
+    return {"ok": True, "email": email, "expires_in": _EMAIL_OTP_TTL}
+
+
+def verify_email_otp(raw_email: str, otp: str) -> str:
+    email = normalize_email(raw_email)
+    key = f"email:{email}"
+    clean_otp = re.sub(r"\D", "", (otp or "").strip())
+    if len(clean_otp) != 6:
+        raise ValueError("Enter the 6-digit code sent to your email.")
+
+    now = int(time.time())
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM otp_codes WHERE phone=?", (key,)).fetchone()
+        if not row:
+            raise ValueError("No code requested for this email. Click Continue first.")
+        if int(row["expires_at"]) < now:
+            conn.execute("DELETE FROM otp_codes WHERE phone=?", (key,))
+            conn.commit()
+            raise ValueError("Code expired. Please request a new code.")
+        attempts = int(row["attempts"] or 0)
+        if attempts >= _EMAIL_OTP_MAX_ATTEMPTS:
+            conn.execute("DELETE FROM otp_codes WHERE phone=?", (key,))
+            conn.commit()
+            raise ValueError("Too many wrong attempts. Please request a new code.")
+
+        expected = str(row["code_hash"])
+        actual = _hash_email_otp(clean_otp, str(row["salt"]))
+        if not hmac.compare_digest(actual, expected):
+            conn.execute("UPDATE otp_codes SET attempts=? WHERE phone=?", (attempts + 1, key))
+            conn.commit()
+            raise ValueError("Incorrect code. Please check your email and try again.")
+
+        conn.execute("DELETE FROM otp_codes WHERE phone=?", (key,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    return email

@@ -237,16 +237,16 @@
     authCloseBtn: document.getElementById("auth-close-btn"),
     authTitle: document.getElementById("auth-title"),
     authSubtitle: document.getElementById("auth-subtitle"),
-    authTabs: document.getElementById("auth-tabs"),
-    authTabLogin: document.getElementById("auth-tab-login"),
-    authTabSignup: document.getElementById("auth-tab-signup"),
     authForm: document.getElementById("auth-form"),
-    authNameGroup: document.getElementById("auth-name-group"),
-    authDisplayName: document.getElementById("auth-display-name"),
-    authUsername: document.getElementById("auth-username"),
-    authPassword: document.getElementById("auth-password"),
+    authEmail: document.getElementById("auth-email"),
+    authCodeGroup: document.getElementById("auth-code-group"),
+    authCode: document.getElementById("auth-code"),
+    authInfo: document.getElementById("auth-info"),
     authError: document.getElementById("auth-error"),
     authSubmitBtn: document.getElementById("auth-submit-btn"),
+    authCodeLinks: document.getElementById("auth-code-links"),
+    authResendBtn: document.getElementById("auth-resend-btn"),
+    authChangeEmailBtn: document.getElementById("auth-change-email-btn"),
     oauthSection: document.getElementById("oauth-section"),
     mainPanel: document.getElementById("main-panel"),
     topbarLoginBtn: document.getElementById("topbar-login-btn"),
@@ -2047,6 +2047,17 @@
     }
   }
 
+  function resetEmailAuthStep() {
+    state.emailOtpSent = false;
+    els.authCodeGroup?.classList.add("hidden");
+    els.authCodeLinks?.classList.add("hidden");
+    els.authInfo?.classList.add("hidden");
+    els.authError?.classList.add("hidden");
+    if (els.authCode) els.authCode.value = "";
+    if (els.authEmail) els.authEmail.disabled = false;
+    if (els.authSubmitBtn) els.authSubmitBtn.textContent = "Continue";
+  }
+
   function openAuthModal(mode = "login") {
     closeMobileDrawer();
     setAuthMode(state.setupRequired ? "signup" : mode);
@@ -2059,22 +2070,10 @@
 
   function setAuthMode(mode) {
     state.authMode = mode;
-    els.authError.classList.add("hidden");
-    const isSignup = mode === "signup" || state.setupRequired;
-    els.authTabLogin.classList.toggle("active", !isSignup);
-    els.authTabSignup.classList.toggle("active", isSignup);
-    els.authNameGroup.classList.toggle("hidden", !isSignup);
-    els.authTabs.classList.toggle("hidden", state.setupRequired || !state.signupOpen);
-
-    if (state.setupRequired) {
-      els.authTitle.textContent = "Create Admin Account";
-      els.authSubtitle.textContent = "You're first! This account will be the Admin with full control over API keys & users.";
-      els.authDisplayName.value = els.authDisplayName.value || "Karan Kumar";
-      els.authSubmitBtn.textContent = "Create Admin Account";
-    } else {
-      els.authTitle.textContent = "Log in or sign up";
+    resetEmailAuthStep();
+    if (els.authTitle) els.authTitle.textContent = "Log in or sign up";
+    if (els.authSubtitle) {
       els.authSubtitle.textContent = "You'll get smarter responses and can upload files, images, and more.";
-      els.authSubmitBtn.textContent = "Continue";
     }
   }
 
@@ -2582,9 +2581,34 @@
   });
 
   // Auth events
-  els.authTabLogin.addEventListener("click", () => setAuthMode("login"));
-  els.authTabSignup.addEventListener("click", () => setAuthMode("signup"));
   els.authCloseBtn?.addEventListener("click", closeAuthModal);
+  els.authChangeEmailBtn?.addEventListener("click", () => {
+    resetEmailAuthStep();
+    setTimeout(() => els.authEmail?.focus(), 40);
+  });
+  els.authResendBtn?.addEventListener("click", async () => {
+    const email = (els.authEmail?.value || "").trim();
+    if (!email) return;
+    els.authError.classList.add("hidden");
+    els.authInfo.classList.add("hidden");
+    els.authResendBtn.disabled = true;
+    try {
+      const res = await fetch("/api/auth/email/send-code", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Could not resend code.");
+      els.authInfo.textContent = `A new code was sent to ${data.email}.`;
+      els.authInfo.classList.remove("hidden");
+    } catch (err) {
+      els.authError.textContent = err.message;
+      els.authError.classList.remove("hidden");
+    } finally {
+      els.authResendBtn.disabled = false;
+    }
+  });
   els.authScreen?.addEventListener("click", (e) => {
     if (e.target === els.authScreen) closeAuthModal();
   });
@@ -2622,27 +2646,46 @@
   els.authForm.addEventListener("submit", async (e) => {
     e.preventDefault();
     els.authError.classList.add("hidden");
-    const isSignup = state.authMode === "signup" || state.setupRequired;
-    const endpoint = isSignup ? "/api/auth/register" : "/api/auth/login";
-    const body = {
-      username: els.authUsername.value.trim(),
-      password: els.authPassword.value,
-    };
-    if (isSignup) body.display_name = els.authDisplayName.value.trim();
+    els.authInfo.classList.add("hidden");
+    const email = (els.authEmail?.value || "").trim();
+    if (!email) {
+      els.authError.textContent = "Please enter your email address.";
+      els.authError.classList.remove("hidden");
+      return;
+    }
 
     els.authSubmitBtn.disabled = true;
     try {
-      const res = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Authentication failed");
-      state.user = data.user;
-      state.setupRequired = false;
-      els.authPassword.value = "";
-      await bootWorkspace();
+      if (!state.emailOtpSent) {
+        const res = await fetch("/api/auth/email/send-code", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Could not send verification code.");
+        state.emailOtpSent = true;
+        els.authEmail.disabled = true;
+        els.authCodeGroup.classList.remove("hidden");
+        els.authCodeLinks.classList.remove("hidden");
+        els.authSubmitBtn.textContent = "Verify & Continue";
+        els.authInfo.textContent = `We sent a 6-digit code to ${data.email}.`;
+        els.authInfo.classList.remove("hidden");
+        setTimeout(() => els.authCode?.focus(), 40);
+      } else {
+        const code = (els.authCode?.value || "").trim();
+        const res = await fetch("/api/auth/email/verify-code", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ email, code }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Invalid verification code.");
+        state.user = data.user;
+        state.setupRequired = false;
+        resetEmailAuthStep();
+        await bootWorkspace();
+      }
     } catch (err) {
       els.authError.textContent = err.message;
       els.authError.classList.remove("hidden");
