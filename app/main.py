@@ -614,11 +614,11 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.2.0"
-APP_UPDATE_NOTES = "Added Code Canvas Live Preview and Admin UI for OAuth, Email OTP & Groq keys!"
+APP_VERSION = "3.3.0"
+APP_UPDATE_NOTES = "New iconic monochrome Spark logo + true frozen snapshot versioning per account!"
 APP_CHANGELOG = [
-    "ChatGPT-style sandboxed Code Canvas ('▶ Preview') for HTML & SVG code blocks right inside chat (Desktop/Mobile toggle).",
-    "Admin → API Keys now includes setup fields for Groq fallback, Google/GitHub/Facebook/X OAuth, Resend/SMTP Email OTP & Admin Email.",
+    "Refreshed brand identity with the new monochrome 4-point Spark + Dotted Neural Wave logo across web, splash & app icons.",
+    "True frozen snapshot versioning: users stay on their exact accepted UI folder (e.g. v3.2.0) even after hard refresh or switching devices until they tap Update.",
 ]
 
 
@@ -646,9 +646,22 @@ def serve_assetlinks() -> FileResponse:
     )
 
 
+def _resolve_release_index(user: Optional[Dict[str, Any]]) -> Path:
+    """Serve the exact frozen HTML snapshot for a user's accepted_version if stored under static/releases/."""
+    if user:
+        ver = re.sub(r"[^0-9.]", "", str(user.get("accepted_version") or "").strip())
+        if ver and ver != APP_VERSION:
+            snap = STATIC_DIR / "releases" / f"v{ver}" / "index.html"
+            if snap.is_file():
+                return snap
+    return STATIC_DIR / "index.html"
+
+
 @app.get("/")
-def serve_index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+def serve_index(request: Request) -> FileResponse:
+    user = get_session_user(request.cookies.get(SESSION_COOKIE_NAME))
+    target = _resolve_release_index(user)
+    return FileResponse(target, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/auth/me")

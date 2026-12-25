@@ -1,11 +1,10 @@
-const CACHE_NAME = "neuron-ai-shell-v23";
+const CACHE_NAME = "neuron-ai-shell-v24";
 const PRECACHE = [
-  "/",
-  "/static/styles.css?v=46",
-  "/static/app.js?v=46",
+  "/static/styles.css?v=47",
+  "/static/app.js?v=47",
   "/static/manifest.json",
-  "/static/icon.svg",
-  "/static/icon-192.png",
+  "/static/icon.svg?v=47",
+  "/static/icon-192.png?v=47",
   "/static/icon-512.png",
 ];
 
@@ -40,6 +39,23 @@ self.addEventListener("fetch", (e) => {
     url.includes("/privacy") ||
     url.includes("/share/")
   ) {
+    return;
+  }
+
+  // Always fetch "/" from the server so per-account frozen release snapshots (v3.2.0, v3.3.0) stay exact!
+  const reqUrl = new URL(url);
+  if (reqUrl.pathname === "/") {
+    e.respondWith(
+      fetch(e.request, { cache: "no-store" })
+        .then((res) => {
+          if (res && res.status === 200) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(e.request, copy)).catch(() => {});
+          }
+          return res;
+        })
+        .catch(() => caches.match(e.request))
+    );
     return;
   }
 
