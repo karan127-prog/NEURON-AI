@@ -1,4 +1,4 @@
-const CACHE_NAME = "neuron-ai-shell-v5";
+const CACHE_NAME = "neuron-ai-shell-v6";
 const PRECACHE = [
   "/static/manifest.json",
   "/static/icon.svg",
@@ -7,10 +7,10 @@ const PRECACHE = [
 ];
 
 self.addEventListener("install", (e) => {
+  // Do NOT force-skipWaiting! Let the user choose when to apply updates from the top banner.
   e.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE).catch(() => {}))
   );
-  self.skipWaiting();
 });
 
 self.addEventListener("activate", (e) => {
@@ -29,8 +29,8 @@ self.addEventListener("message", (e) => {
 
 self.addEventListener("fetch", (e) => {
   const url = e.request.url;
-  // Always let API calls and non-GET requests hit the live backend directly
-  if (e.request.method !== "GET" || url.includes("/api/")) return;
+  // Always let API calls, auth, and non-GET requests hit the live backend directly
+  if (e.request.method !== "GET" || url.includes("/api/") || url.includes("/.well-known/")) return;
   e.respondWith(
     fetch(e.request)
       .then((res) => {

@@ -167,6 +167,11 @@ html, body {
   font-size: 0.84rem;
   color: #f5f5f5;
 }
+.update-banner-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
 .update-banner-text span {
   font-size: 0.74rem;
   color: #a3a3a3;

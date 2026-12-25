@@ -309,8 +309,9 @@ def synthesize_sarvam_audio(text: str, language_code: str = "en") -> Optional[Tu
                     "model": model_id,
                     "pace": pace,
                     "speech_sample_rate": 24000,
-                    "output_audio_codec": "wav",
+                    "output_audio_codec": "mp3",
                 }
+                mime_type = "audio/mpeg"
             else:
                 payload = {
                     "inputs": [text[:2400]],
@@ -322,6 +323,7 @@ def synthesize_sarvam_audio(text: str, language_code: str = "en") -> Optional[Tu
                     "loudness": 0.95,
                     "enable_preprocessing": True,
                 }
+                mime_type = "audio/wav"
 
             r = client.post(SARVAM_TTS_URL, headers=headers, json=payload)
             if r.status_code >= 400:
@@ -338,13 +340,13 @@ def synthesize_sarvam_audio(text: str, language_code: str = "en") -> Optional[Tu
             audios = data.get("audios") or []
             if not audios:
                 continue
-            wav_bytes = base64.b64decode(audios[0])
+            audio_bytes = base64.b64decode(audios[0])
             _SARVAM_RESOLVED_SPEAKER_CACHE[cache_key] = (model_id, speaker_id)
             print(
-                f"[NEURON] Sarvam {model_id} speaker={speaker_id} lang={target_lang} bytes={len(wav_bytes)}",
+                f"[NEURON] Sarvam {model_id} speaker={speaker_id} lang={target_lang} {mime_type} bytes={len(audio_bytes)}",
                 flush=True,
             )
-            return wav_bytes, "audio/wav"
+            return audio_bytes, mime_type
     except Exception as e:
         print(f"[NEURON] Sarvam TTS error: {str(e)[:200]}", flush=True)
     return None

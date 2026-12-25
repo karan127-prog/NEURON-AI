@@ -15,7 +15,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=26" />
+  <link rel="stylesheet" href="/static/styles.css?v=28" />
 </head>
 <body>
   <!-- Native-style App Launch Splash Screen -->
@@ -39,13 +39,16 @@
     </div>
   </div>
 
-  <!-- Live In-App Update Banner -->
+  <!-- Optional Top Update Bar (user chooses Update or Later) -->
   <div id="update-banner" class="update-banner hidden" role="status">
     <div class="update-banner-text">
       <strong id="update-banner-title">Update available</strong>
-      <span id="update-banner-notes">Tap to load the latest version of NEURON AI.</span>
+      <span id="update-banner-notes">Optional update — stay on this version or refresh now.</span>
     </div>
-    <button id="update-apply-btn" type="button" class="btn btn-primary btn-sm">Update Now</button>
+    <div class="update-banner-actions">
+      <button id="update-later-btn" type="button" class="btn btn-secondary btn-sm">Later</button>
+      <button id="update-apply-btn" type="button" class="btn btn-primary btn-sm">Update</button>
+    </div>
   </div>
 
   <div id="drop-overlay" class="drop-overlay hidden">
@@ -663,6 +666,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=27"></script>
+  <script src="/static/app.js?v=28"></script>
 </body>
 </html>

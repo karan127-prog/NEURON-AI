@@ -111,6 +111,7 @@
     updateBannerTitle: document.getElementById("update-banner-title"),
     updateBannerNotes: document.getElementById("update-banner-notes"),
     updateApplyBtn: document.getElementById("update-apply-btn"),
+    updateLaterBtn: document.getElementById("update-later-btn"),
     appVersionLabel: document.getElementById("app-version-label"),
     appUpdateStatus: document.getElementById("app-update-status"),
     installAppBtn: document.getElementById("install-app-btn"),
@@ -900,6 +901,85 @@
     return blob;
   }
 
+  function createLiveSpeechQueue(msgIdx) {
+    const runId = (state._ttsRunId || 0) + 1;
+    state._ttsRunId = runId;
+    state.speakingMsgIdx = msgIdx;
+    let pending = "";
+    const queue = []; // array of Promise<Blob>
+    let playing = false;
+    let ended = false;
+
+    const enqueueChunk = (rawChunk) => {
+      const clean = stripMarkdownForSpeech(rawChunk).trim();
+      if (!clean) return;
+      queue.push(fetchTtsBlob(clean));
+      pump();
+    };
+
+    const pump = async () => {
+      if (playing) return;
+      playing = true;
+      try {
+        while (queue.length && state._ttsRunId === runId) {
+          const blob = await queue.shift();
+          if (state._ttsRunId !== runId) return;
+          const url = URL.createObjectURL(blob);
+          const audio = new Audio(url);
+          state.audioUrl = url;
+          state.audioEl = audio;
+          await new Promise((resolve) => {
+            audio.onended = resolve;
+            audio.onerror = resolve;
+            audio.play().catch(resolve);
+          });
+          URL.revokeObjectURL(url);
+          if (state.audioUrl === url) state.audioUrl = null;
+          if (state.audioEl === audio) state.audioEl = null;
+        }
+      } finally {
+        playing = false;
+        if (ended && !queue.length && state._ttsRunId === runId) {
+          stopSpeaking();
+          renderMessages();
+        }
+      }
+    };
+
+    const q = {
+      msgIdx,
+      pushText(delta) {
+        if (state._ttsRunId !== runId) return;
+        pending += delta;
+        // Start speaking Sentence 1 right away while Gemini is still typing the rest!
+        const m = pending.match(/^([\s\S]{20,}?[.!?।\n]+)\s+([\s\S]*)$/);
+        if (m) {
+          enqueueChunk(m[1]);
+          pending = m[2];
+        } else if (pending.length > 160) {
+          const cut = pending.lastIndexOf(",", 150);
+          if (cut > 45) {
+            enqueueChunk(pending.slice(0, cut + 1));
+            pending = pending.slice(cut + 1);
+          }
+        }
+      },
+      flush() {
+        ended = true;
+        if (pending.trim()) {
+          enqueueChunk(pending);
+          pending = "";
+        } else if (!playing && !queue.length && state._ttsRunId === runId) {
+          stopSpeaking();
+          renderMessages();
+        }
+        if (state._liveSpeechQueue === q) state._liveSpeechQueue = null;
+      },
+    };
+    state._liveSpeechQueue = q;
+    return q;
+  }
+
   async function toggleSpeak(text, idx) {
     if (state.speakingMsgIdx === idx) {
       stopSpeaking();
@@ -1440,6 +1520,7 @@
       }
 
       state.messages.push(assistantMsg);
+      const liveSpeech = state.autoSpeak ? createLiveSpeechQueue(state.messages.indexOf(assistantMsg)) : null;
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
@@ -1472,7 +1553,9 @@
             continue;
           }
           if (evt.type === "chunk") {
-            assistantMsg.content += evt.text || "";
+            const delta = evt.text || "";
+            assistantMsg.content += delta;
+            if (liveSpeech && delta) liveSpeech.pushText(delta);
             scheduleRender();
           } else if (evt.type === "generated") {
             assistantMsg.generatedFile = evt.file;
@@ -1526,7 +1609,11 @@
       renderMessages();
       if (state.autoSpeak && assistantMsg.content && !assistantMsg.isError) {
         const lastIdx = state.messages.indexOf(assistantMsg);
-        if (lastIdx >= 0) toggleSpeak(assistantMsg.content, lastIdx);
+        if (state._liveSpeechQueue && state._liveSpeechQueue.msgIdx === lastIdx) {
+          state._liveSpeechQueue.flush();
+        } else if (lastIdx >= 0) {
+          toggleSpeak(assistantMsg.content, lastIdx);
+        }
       }
     }
   }
@@ -2414,21 +2501,31 @@
     els.installAppBtn.classList.add("hidden");
   });
 
-  function showUpdateBanner(version, notes) {
+  function showUpdateBanner(version, notes, force = false) {
+    const dismissed = sessionStorage.getItem("neuron_dismissed_ver");
+    if (!force && version && dismissed === version) return;
     if (els.updateBannerTitle) {
-      els.updateBannerTitle.textContent = version ? `Update v${version} ready` : "Update available";
+      els.updateBannerTitle.textContent = version ? `Update v${version} available` : "Update available";
     }
     if (els.updateBannerNotes) {
-      els.updateBannerNotes.textContent = notes || "Tap Update Now to get the latest improvements.";
+      els.updateBannerNotes.textContent = notes || "Optional update — click Update anytime or Later to skip.";
     }
     els.updateBanner?.classList.remove("hidden");
   }
+
+  els.updateLaterBtn?.addEventListener("click", () => {
+    if (latestServerVersion) {
+      sessionStorage.setItem("neuron_dismissed_ver", latestServerVersion);
+    }
+    els.updateBanner?.classList.add("hidden");
+  });
 
   async function applyAppUpdate() {
     els.updateApplyBtn.disabled = true;
     els.updateApplyBtn.textContent = "Updating…";
     try {
       if (latestServerVersion) localStorage.setItem(APP_VERSION_KEY, latestServerVersion);
+      sessionStorage.removeItem("neuron_dismissed_ver");
       if ("caches" in window) {
         const keys = await caches.keys();
         await Promise.all(keys.map((k) => caches.delete(k)));
@@ -2437,6 +2534,7 @@
         pendingSwWorker.postMessage({ type: "SKIP_WAITING" });
       }
     } catch {}
+    // Session cookie (neuron_session) stays intact so user stays logged in!
     setTimeout(() => window.location.reload(), 200);
   }
 

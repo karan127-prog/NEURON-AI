@@ -480,6 +480,8 @@ def _check_user_quota(user: Dict[str, Any]) -> None:
             )
 
 
+from datetime import datetime, timezone
+
 def _set_session_cookie(response: Response, token: str) -> None:
     response.set_cookie(
         key=SESSION_COOKIE_NAME,
@@ -487,12 +489,13 @@ def _set_session_cookie(response: Response, token: str) -> None:
         httponly=True,
         samesite="lax",
         max_age=SESSION_TTL_SECONDS,
+        expires=datetime.fromtimestamp(time.time() + SESSION_TTL_SECONDS, tz=timezone.utc),
         path="/",
     )
 
 
-APP_VERSION = "2.2.2"
-APP_UPDATE_NOTES = "Much faster voice startup (sentence streaming + instant Hinglish phonics) & smart web search only when needed."
+APP_VERSION = "2.2.3"
+APP_UPDATE_NOTES = "Live streaming MP3 voice (starts while typing!), optional top Update bar (Update / Later) & 30-day login."
 
 
 @app.get("/api/health")

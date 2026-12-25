@@ -20,7 +20,7 @@ from app.db import (
 )
 
 SESSION_COOKIE_NAME = "neuron_session"
-SESSION_TTL_SECONDS = 14 * 24 * 3600  # 14 days
+SESSION_TTL_SECONDS = 30 * 24 * 3600  # 30 days persistent login
 PBKDF2_ITERATIONS = 210_000
 
 
