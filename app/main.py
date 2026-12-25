@@ -611,13 +611,12 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.0.0"
-APP_UPDATE_NOTES = "Introducing Personal Space — WhatsApp-style caring companion & roleplay chat + global safety filters!"
+APP_VERSION = "3.1.0"
+APP_UPDATE_NOTES = "Personal Space now opens in its own password-protected full window with a left roleplay chat sidebar!"
 APP_CHANGELOG = [
-    "New dedicated Personal Space tab (login required): unlimited text-only companion & roleplay chat.",
-    "4 ready-made characters (Aarav, Meera, Kabir, Anaya) plus Create Your Own Character.",
-    "Human-like short replies in 2–3 WhatsApp-style bubbles with last-15-user-message memory & Groq fallback.",
-    "Strict global safety policy blocking sexual content & abusive language across all of NEURON AI.",
+    "Password/PIN gate required every time you enter Personal Space (server-verified unlock token).",
+    "Personal Space now opens as a completely separate full-screen window inside NEURON AI.",
+    "Dedicated left sidebar shows every roleplay chat in order with message previews, search, and '+ New Character'.",
 ]
 
 
@@ -1719,15 +1718,63 @@ def api_chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse
 
 
 # ---------------------------------------------------------------------------
-# Personal Space API (Login Strictly Required · Text-Only · Unlimited)
+# Personal Space API (Login + Password Gate Required · Text-Only · Unlimited)
 # ---------------------------------------------------------------------------
+_PS_UNLOCK_TOKENS: Dict[str, tuple[str, float]] = {}  # token -> (username, expires_at)
+_PS_UNLOCK_TTL = 2 * 3600
+
+
+def _issue_ps_token(username: str) -> str:
+    now = time.time()
+    for k in [k for k, (_, exp) in _PS_UNLOCK_TOKENS.items() if exp < now]:
+        _PS_UNLOCK_TOKENS.pop(k, None)
+    tok = secrets.token_urlsafe(24)
+    _PS_UNLOCK_TOKENS[tok] = (username, now + _PS_UNLOCK_TTL)
+    return tok
+
+
+def _require_ps_unlocked(request: Request, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    tok = (request.headers.get("x-personal-token") or "").strip()
+    rec = _PS_UNLOCK_TOKENS.get(tok)
+    if not rec or rec[0] != user["username"] or rec[1] < time.time():
+        raise HTTPException(status_code=403, detail="Personal Space is locked. Please enter your password.")
+    return user
+
+
+class PersonalUnlockRequest(BaseModel):
+    pin: str = Field(..., min_length=4, max_length=32)
+
+
+@app.post("/api/personal/unlock")
+def api_personal_unlock(payload: PersonalUnlockRequest, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    if not has_chat_lock_pin(user["username"]):
+        # First time setup: securely set password and unlock right away
+        try:
+            set_chat_lock_pin(user["username"], payload.pin)
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
+        return {"ok": True, "token": _issue_ps_token(user["username"]), "pin_set": True}
+    if not verify_chat_lock_pin(user["username"], payload.pin):
+        log_event(user["username"], "personal_unlock_failed", "wrong password")
+        raise HTTPException(status_code=403, detail="Incorrect password. Please try again.")
+    log_event(user["username"], "personal_unlock", "success")
+    return {"ok": True, "token": _issue_ps_token(user["username"]), "pin_set": True}
+
+
+@app.post("/api/personal/lock")
+def api_personal_lock(request: Request) -> Dict[str, Any]:
+    tok = (request.headers.get("x-personal-token") or "").strip()
+    _PS_UNLOCK_TOKENS.pop(tok, None)
+    return {"ok": True}
+
+
 @app.get("/api/personal/characters")
-def api_personal_list_chars(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+def api_personal_list_chars(user: Dict[str, Any] = Depends(_require_ps_unlocked)) -> Dict[str, Any]:
     return {"characters": ensure_preset_characters(user["username"])}
 
 
 @app.post("/api/personal/characters")
-def api_personal_create_char(payload: PersonalCharRequest, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+def api_personal_create_char(payload: PersonalCharRequest, user: Dict[str, Any] = Depends(_require_ps_unlocked)) -> Dict[str, Any]:
     combined = f"{payload.name} {payload.relation} {payload.tone} {payload.backstory}"
     status, msg = check_safety(combined)
     if status in {"sexual", "abusive"}:
@@ -1746,18 +1793,21 @@ def api_personal_create_char(payload: PersonalCharRequest, user: Dict[str, Any] 
         backstory=(payload.backstory or "").strip(),
         is_preset=False,
     )
+    char["message_count"] = 0
+    char["last_message"] = ""
+    char["last_message_at"] = 0
     return {"character": char}
 
 
 @app.delete("/api/personal/characters/{char_id}")
-def api_personal_delete_char(char_id: str, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+def api_personal_delete_char(char_id: str, user: Dict[str, Any] = Depends(_require_ps_unlocked)) -> Dict[str, Any]:
     if not db_delete_personal_char(char_id, user["username"]):
         raise HTTPException(status_code=404, detail="Character not found.")
     return {"ok": True}
 
 
 @app.get("/api/personal/messages/{char_id}")
-def api_personal_list_msgs(char_id: str, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+def api_personal_list_msgs(char_id: str, user: Dict[str, Any] = Depends(_require_ps_unlocked)) -> Dict[str, Any]:
     char = db_get_personal_char(char_id, user["username"])
     if not char:
         raise HTTPException(status_code=404, detail="Character not found.")
@@ -1765,7 +1815,7 @@ def api_personal_list_msgs(char_id: str, user: Dict[str, Any] = Depends(require_
 
 
 @app.delete("/api/personal/messages/{char_id}")
-def api_personal_clear_msgs(char_id: str, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+def api_personal_clear_msgs(char_id: str, user: Dict[str, Any] = Depends(_require_ps_unlocked)) -> Dict[str, Any]:
     char = db_get_personal_char(char_id, user["username"])
     if not char:
         raise HTTPException(status_code=404, detail="Character not found.")
@@ -1774,7 +1824,7 @@ def api_personal_clear_msgs(char_id: str, user: Dict[str, Any] = Depends(require
 
 
 @app.post("/api/personal/chat")
-def api_personal_chat(payload: PersonalChatRequest, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+def api_personal_chat(payload: PersonalChatRequest, user: Dict[str, Any] = Depends(_require_ps_unlocked)) -> Dict[str, Any]:
     char = db_get_personal_char(payload.character_id, user["username"])
     if not char:
         raise HTTPException(status_code=404, detail="Character not found.")

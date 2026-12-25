@@ -15,7 +15,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=42" />
+  <link rel="stylesheet" href="/static/styles.css?v=43" />
 </head>
 <body>
   <!-- Native-style App Launch Splash Screen -->
@@ -305,17 +305,48 @@
         <span class="guest-disclaimer">NEURON AI can make mistakes. By continuing, you agree to our <a href="/privacy">Privacy Policy</a>.</span>
       </div>
     </main>
+  </div>
 
-    <!-- Dedicated Personal Space Panel (Text-Only · Unlimited · Login Required) -->
-    <section id="personal-space-panel" class="personal-panel hidden" aria-label="Personal Space">
+  <!-- Separate Full-Screen Personal Space Window (Password Protected · Own Left Sidebar) -->
+  <div id="personal-space-panel" class="ps-window hidden" role="application" aria-label="Personal Space">
+    <div id="ps-mobile-backdrop" class="mobile-backdrop hidden" aria-hidden="true"></div>
+
+    <aside id="ps-sidebar" class="ps-sidebar">
+      <div class="brand">
+        <div class="logo-mark ps-logo-mark" aria-hidden="true">◌</div>
+        <div class="brand-name">PERSONAL <span>SPACE</span></div>
+        <button id="ps-drawer-close" class="icon-btn ghost-btn mobile-only" type="button" aria-label="Close menu" style="margin-left:auto;">✕</button>
+      </div>
+
+      <button id="ps-new-char-btn" class="btn btn-primary full-width" type="button">
+        <span>＋</span> New Character
+      </button>
+
+      <div class="sidebar-history">
+        <div class="section-head">
+          <span class="section-label">Roleplay Chats</span>
+          <span id="ps-chats-count" class="section-count">0</span>
+        </div>
+        <input id="ps-chat-search" type="search" class="chat-search" placeholder="Search roleplay chats..." aria-label="Search roleplay chats" />
+        <div id="ps-sidebar-list" class="chat-history-list">
+          <div class="empty-history">No roleplay chats yet</div>
+        </div>
+      </div>
+
+      <div class="ps-sidebar-footer">
+        <button id="ps-back-chat-btn" class="btn btn-secondary" style="flex:1;" type="button">← NEURON AI</button>
+        <button id="ps-lock-exit-btn" class="icon-btn" type="button" title="Lock &amp; Exit Personal Space">🔒</button>
+      </div>
+    </aside>
+
+    <section class="ps-main">
       <header class="topbar personal-topbar">
         <div class="topbar-left">
           <button id="ps-mobile-menu-btn" class="icon-btn ghost-btn mobile-only" type="button" aria-label="Open menu">☰</button>
-          <button id="ps-back-chat-btn" class="text-btn" type="button">← NEURON AI</button>
           <span id="ps-active-title" class="status-pill">Personal Space</span>
         </div>
         <div class="topbar-right">
-          <button id="ps-switch-char-btn" class="text-btn hidden" type="button">Characters</button>
+          <button id="ps-switch-char-btn" class="text-btn hidden" type="button">All Characters</button>
           <button id="ps-clear-btn" class="text-btn danger-hover hidden" type="button">Clear</button>
         </div>
       </header>
@@ -324,7 +355,7 @@
       <div id="ps-picker-view" class="ps-picker-view">
         <div class="ps-hero">
           <h2>Personal Space</h2>
-          <p>A calm, judgment-free place to talk, share feelings, and unwind. Text-only · unlimited · always respectful.</p>
+          <p>Choose a companion from the left sidebar or create your own. Text-only · unlimited · strictly safe &amp; respectful.</p>
         </div>
         <div id="ps-char-grid" class="ps-char-grid"></div>
       </div>
@@ -348,6 +379,22 @@
         </form>
       </div>
     </section>
+  </div>
+
+  <!-- Personal Space Password Gate Modal -->
+  <div id="ps-password-modal" class="auth-screen hidden" role="dialog" aria-modal="true" aria-labelledby="ps-pw-title">
+    <div class="auth-card">
+      <button id="ps-pw-close-btn" type="button" class="auth-close-btn" aria-label="Close">✕</button>
+      <h2 id="ps-pw-title">Enter Personal Space Password</h2>
+      <p id="ps-pw-sub" class="auth-sub">Your roleplay chats stay private behind your password.</p>
+      <form id="ps-pw-form" class="auth-form">
+        <div class="form-group">
+          <input id="ps-pw-input" type="password" maxlength="32" class="auth-pill-input" placeholder="Password (4–16 chars)" required autocomplete="current-password" aria-label="Personal Space password" />
+        </div>
+        <div id="ps-pw-error" class="settings-feedback err hidden"></div>
+        <button id="ps-pw-submit-btn" type="submit" class="auth-continue-btn">Unlock</button>
+      </form>
+    </div>
   </div>
 
   <!-- Create Your Own Character Modal -->
@@ -879,6 +926,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=42"></script>
+  <script src="/static/app.js?v=43"></script>
 </body>
 </html>

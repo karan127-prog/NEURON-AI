@@ -1530,7 +1530,28 @@ def db_list_personal_chars(owner: str) -> List[Dict[str, Any]]:
                 "SELECT * FROM personal_characters WHERE owner=? ORDER BY is_preset DESC, created_at ASC",
                 (owner,),
             ).fetchall()
-            return [_row_to_pchar(r) for r in rows]
+            chars = [_row_to_pchar(r) for r in rows]
+            for c in chars:
+                cnt_row = conn.execute(
+                    "SELECT COUNT(*) AS cnt, MAX(created_at) AS last_at FROM personal_messages WHERE character_id=? AND owner=?",
+                    (c["id"], owner),
+                ).fetchone()
+                c["message_count"] = int(cnt_row["cnt"] if cnt_row else 0)
+                c["last_message_at"] = int(cnt_row["last_at"] if (cnt_row and cnt_row["last_at"]) else 0)
+                last_row = conn.execute(
+                    "SELECT bubbles_json_enc FROM personal_messages WHERE character_id=? AND owner=? ORDER BY created_at DESC LIMIT 1",
+                    (c["id"], owner),
+                ).fetchone()
+                preview = ""
+                if last_row and last_row["bubbles_json_enc"]:
+                    try:
+                        b = json.loads(decrypt_text(last_row["bubbles_json_enc"]))
+                        preview = str(b[-1] if isinstance(b, list) and b else "").strip()[:60]
+                    except Exception:
+                        preview = ""
+                c["last_message"] = preview
+            chars.sort(key=lambda x: (-(x["last_message_at"] or 0), -int(x["is_preset"]), x["created_at"]))
+            return chars
         finally:
             conn.close()
 

@@ -2856,6 +2856,10 @@
     state.files = [];
     state.selectedFileIds.clear();
     els.settingsModal.classList.add("hidden");
+    if (state.psToken) {
+      fetch("/api/personal/lock", { method: "POST", headers: { "X-Personal-Token": state.psToken } }).catch(() => {});
+    }
+    state.psToken = "";
     els.personalSpacePanel?.classList.add("hidden");
     els.mainPanel?.classList.remove("hidden");
     state.psActiveChar = null;
@@ -3534,14 +3538,22 @@
   });
 
   // ---------------------------------------------------------------------------
-  // Personal Space (Login Required · Text-Only · Unlimited · WhatsApp Bubbles)
+  // Personal Space (Password-Protected Full Window · Own Left Sidebar · Text-Only)
   // ---------------------------------------------------------------------------
   const psEls = {
     openBtn: document.getElementById("open-personal-space-btn"),
     guestOpenBtn: document.getElementById("guest-personal-space-btn"),
     panel: document.getElementById("personal-space-panel"),
+    sidebar: document.getElementById("ps-sidebar"),
+    backdrop: document.getElementById("ps-mobile-backdrop"),
+    drawerClose: document.getElementById("ps-drawer-close"),
     mobileMenuBtn: document.getElementById("ps-mobile-menu-btn"),
+    newCharBtn: document.getElementById("ps-new-char-btn"),
+    chatsCount: document.getElementById("ps-chats-count"),
+    chatSearch: document.getElementById("ps-chat-search"),
+    sidebarList: document.getElementById("ps-sidebar-list"),
     backBtn: document.getElementById("ps-back-chat-btn"),
+    lockExitBtn: document.getElementById("ps-lock-exit-btn"),
     switchBtn: document.getElementById("ps-switch-char-btn"),
     clearBtn: document.getElementById("ps-clear-btn"),
     activeTitle: document.getElementById("ps-active-title"),
@@ -3554,6 +3566,14 @@
     form: document.getElementById("ps-composer-form"),
     input: document.getElementById("ps-chat-input"),
     sendBtn: document.getElementById("ps-send-btn"),
+    pwModal: document.getElementById("ps-password-modal"),
+    pwCloseBtn: document.getElementById("ps-pw-close-btn"),
+    pwTitle: document.getElementById("ps-pw-title"),
+    pwSub: document.getElementById("ps-pw-sub"),
+    pwForm: document.getElementById("ps-pw-form"),
+    pwInput: document.getElementById("ps-pw-input"),
+    pwError: document.getElementById("ps-pw-error"),
+    pwSubmitBtn: document.getElementById("ps-pw-submit-btn"),
     createModal: document.getElementById("create-char-modal"),
     createForm: document.getElementById("create-char-form"),
     charName: document.getElementById("ps-char-name"),
@@ -3569,21 +3589,71 @@
   state.psChars = [];
   state.psActiveChar = null;
   state.psBusy = false;
+  state.psToken = "";
+
+  function psHeaders(extra = {}) {
+    return { ...extra, "X-Personal-Token": state.psToken || "" };
+  }
+
+  function openPsDrawer() {
+    psEls.sidebar?.classList.add("open");
+    psEls.backdrop?.classList.remove("hidden");
+  }
+  function closePsDrawer() {
+    psEls.sidebar?.classList.remove("open");
+    psEls.backdrop?.classList.add("hidden");
+  }
+
+  function openCreateCharModal() {
+    closePsDrawer();
+    psEls.charError?.classList.add("hidden");
+    psEls.createForm?.reset();
+    psEls.createModal?.classList.remove("hidden");
+    setTimeout(() => psEls.charName?.focus(), 50);
+  }
 
   function showPersonalSpacePicker() {
+    closePsDrawer();
     state.psActiveChar = null;
     psEls.pickerView?.classList.remove("hidden");
     psEls.chatView?.classList.add("hidden");
     psEls.switchBtn?.classList.add("hidden");
     psEls.clearBtn?.classList.add("hidden");
     if (psEls.activeTitle) psEls.activeTitle.textContent = "Personal Space";
+    renderPersonalSidebar();
     renderPersonalChars();
   }
 
-  function closePersonalSpace() {
+  function closePersonalSpace(lockNow = false) {
+    closePsDrawer();
     psEls.panel?.classList.add("hidden");
-    els.mainPanel?.classList.remove("hidden");
     psEls.openBtn?.classList.remove("active");
+    if (lockNow && state.psToken) {
+      fetch("/api/personal/lock", { method: "POST", headers: psHeaders() }).catch(() => {});
+      state.psToken = "";
+      state.psActiveChar = null;
+      state.psChars = [];
+    }
+  }
+
+  async function enterPersonalSpaceWindow() {
+    psEls.pwModal?.classList.add("hidden");
+    psEls.panel?.classList.remove("hidden");
+    psEls.openBtn?.classList.add("active");
+    showPersonalSpacePicker();
+    try {
+      const res = await fetch("/api/personal/characters", { headers: psHeaders() });
+      if (res.status === 403) {
+        state.psToken = "";
+        closePersonalSpace(false);
+        openPersonalSpace();
+        return;
+      }
+      const data = await res.json();
+      state.psChars = data.characters || [];
+      renderPersonalSidebar();
+      renderPersonalChars();
+    } catch {}
   }
 
   async function openPersonalSpace() {
@@ -3592,17 +3662,81 @@
       openAuthModal("login", "Log in or sign up to enter your Personal Space.");
       return;
     }
-    els.mainPanel?.classList.add("hidden");
-    psEls.panel?.classList.remove("hidden");
-    psEls.openBtn?.classList.add("active");
-    showPersonalSpacePicker();
+    if (state.psToken) {
+      enterPersonalSpaceWindow();
+      return;
+    }
+    // Check if user already has a password/PIN set
+    psEls.pwError?.classList.add("hidden");
+    if (psEls.pwInput) psEls.pwInput.value = "";
+    let pinSet = true;
     try {
-      const res = await fetch("/api/personal/characters");
-      if (!res.ok) throw new Error("Could not load characters");
-      const data = await res.json();
-      state.psChars = data.characters || [];
-      renderPersonalChars();
+      const sr = await fetch("/api/chat-lock/status");
+      if (sr.ok) pinSet = Boolean((await sr.json()).pin_set);
     } catch {}
+    if (pinSet) {
+      if (psEls.pwTitle) psEls.pwTitle.textContent = "Enter Personal Space Password";
+      if (psEls.pwSub) psEls.pwSub.textContent = "Your roleplay chats stay private behind your password.";
+      if (psEls.pwSubmitBtn) psEls.pwSubmitBtn.textContent = "Unlock";
+    } else {
+      if (psEls.pwTitle) psEls.pwTitle.textContent = "Set Personal Space Password";
+      if (psEls.pwSub) psEls.pwSub.textContent = "Create a 4–16 character password to lock your Personal Space.";
+      if (psEls.pwSubmitBtn) psEls.pwSubmitBtn.textContent = "Set Password & Enter";
+    }
+    psEls.pwModal?.classList.remove("hidden");
+    setTimeout(() => psEls.pwInput?.focus(), 60);
+  }
+
+  function renderPersonalSidebar() {
+    if (!psEls.sidebarList) return;
+    const q = (psEls.chatSearch?.value || "").trim().toLowerCase();
+    const list = state.psChars.filter((c) => {
+      if (!q) return true;
+      return `${c.name} ${c.relation} ${c.last_message || ""}`.toLowerCase().includes(q);
+    });
+    if (psEls.chatsCount) psEls.chatsCount.textContent = String(state.psChars.length);
+    psEls.sidebarList.innerHTML = "";
+    if (!list.length) {
+      psEls.sidebarList.innerHTML = '<div class="empty-history">No roleplay chats found</div>';
+      return;
+    }
+    for (const c of list) {
+      const item = document.createElement("div");
+      item.className = `ps-side-item${state.psActiveChar?.id === c.id ? " active" : ""}`;
+      const preview = c.last_message ? c.last_message : `${c.relation || "Companion"} · Say hi`;
+      item.innerHTML = `
+        <span class="ps-side-avatar">${escapeHtml((c.name || "C").charAt(0).toUpperCase())}</span>
+        <div class="ps-side-meta">
+          <div class="ps-side-name">${escapeHtml(c.name)}</div>
+          <div class="ps-side-preview">${escapeHtml(preview)}</div>
+        </div>
+        ${!c.is_preset ? '<button type="button" class="ps-side-del" title="Delete character">✕</button>' : ""}
+      `;
+      item.addEventListener("click", (e) => {
+        if (e.target.closest(".ps-side-del")) return;
+        selectPersonalChar(c);
+      });
+      const delBtn = item.querySelector(".ps-side-del");
+      if (delBtn) {
+        delBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          if (!confirm(`Delete ${c.name} and their chat?`)) return;
+          const dr = await fetch(`/api/personal/characters/${encodeURIComponent(c.id)}`, {
+            method: "DELETE",
+            headers: psHeaders(),
+          });
+          if (dr.ok) {
+            state.psChars = state.psChars.filter((x) => x.id !== c.id);
+            if (state.psActiveChar?.id === c.id) showPersonalSpacePicker();
+            else {
+              renderPersonalSidebar();
+              renderPersonalChars();
+            }
+          }
+        });
+      }
+      psEls.sidebarList.appendChild(item);
+    }
   }
 
   function renderPersonalChars() {
@@ -3631,9 +3765,13 @@
         delBtn.addEventListener("click", async (e) => {
           e.stopPropagation();
           if (!confirm(`Delete ${c.name} and their chat?`)) return;
-          const dr = await fetch(`/api/personal/characters/${encodeURIComponent(c.id)}`, { method: "DELETE" });
+          const dr = await fetch(`/api/personal/characters/${encodeURIComponent(c.id)}`, {
+            method: "DELETE",
+            headers: psHeaders(),
+          });
           if (dr.ok) {
             state.psChars = state.psChars.filter((x) => x.id !== c.id);
+            renderPersonalSidebar();
             renderPersonalChars();
           }
         });
@@ -3644,12 +3782,7 @@
     createCard.type = "button";
     createCard.className = "ps-char-card ps-char-create";
     createCard.innerHTML = "<strong>＋ Create Your Own Character</strong><span>Custom name, vibe, role &amp; language</span>";
-    createCard.addEventListener("click", () => {
-      psEls.charError?.classList.add("hidden");
-      psEls.createForm?.reset();
-      psEls.createModal?.classList.remove("hidden");
-      setTimeout(() => psEls.charName?.focus(), 50);
-    });
+    createCard.addEventListener("click", openCreateCharModal);
     psEls.charGrid.appendChild(createCard);
   }
 
@@ -3669,6 +3802,7 @@
   }
 
   async function selectPersonalChar(c) {
+    closePsDrawer();
     state.psActiveChar = c;
     psEls.pickerView?.classList.add("hidden");
     psEls.chatView?.classList.remove("hidden");
@@ -3678,8 +3812,15 @@
     if (psEls.input) psEls.input.placeholder = `Message ${c.name}...`;
     if (psEls.msgsList) psEls.msgsList.innerHTML = "";
     psEls.typingRow?.classList.add("hidden");
+    renderPersonalSidebar();
     try {
-      const res = await fetch(`/api/personal/messages/${encodeURIComponent(c.id)}`);
+      const res = await fetch(`/api/personal/messages/${encodeURIComponent(c.id)}`, { headers: psHeaders() });
+      if (res.status === 403) {
+        state.psToken = "";
+        closePersonalSpace(false);
+        openPersonalSpace();
+        return;
+      }
       const data = await res.json();
       const msgs = data.messages || [];
       if (!msgs.length && psEls.msgsList) {
@@ -3696,15 +3837,60 @@
 
   psEls.openBtn?.addEventListener("click", openPersonalSpace);
   psEls.guestOpenBtn?.addEventListener("click", openPersonalSpace);
-  psEls.mobileMenuBtn?.addEventListener("click", openMobileDrawer);
-  psEls.backBtn?.addEventListener("click", closePersonalSpace);
+  psEls.mobileMenuBtn?.addEventListener("click", openPsDrawer);
+  psEls.drawerClose?.addEventListener("click", closePsDrawer);
+  psEls.backdrop?.addEventListener("click", closePsDrawer);
+  psEls.newCharBtn?.addEventListener("click", openCreateCharModal);
+  psEls.chatSearch?.addEventListener("input", renderPersonalSidebar);
+  psEls.backBtn?.addEventListener("click", () => closePersonalSpace(false));
+  psEls.lockExitBtn?.addEventListener("click", () => closePersonalSpace(true));
   psEls.switchBtn?.addEventListener("click", showPersonalSpacePicker);
+  psEls.pwCloseBtn?.addEventListener("click", () => psEls.pwModal?.classList.add("hidden"));
+  psEls.pwModal?.addEventListener("click", (e) => {
+    if (e.target === psEls.pwModal) psEls.pwModal.classList.add("hidden");
+  });
+
+  psEls.pwForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pin = (psEls.pwInput?.value || "").trim();
+    psEls.pwError?.classList.add("hidden");
+    if (pin.length < 4) {
+      psEls.pwError.textContent = "Password must be at least 4 characters.";
+      psEls.pwError.classList.remove("hidden");
+      return;
+    }
+    psEls.pwSubmitBtn.disabled = true;
+    try {
+      const res = await fetch("/api/personal/unlock", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pin }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Incorrect password.");
+      state.psToken = data.token;
+      if (psEls.pwInput) psEls.pwInput.value = "";
+      await enterPersonalSpaceWindow();
+    } catch (err) {
+      psEls.pwError.textContent = err.message;
+      psEls.pwError.classList.remove("hidden");
+    } finally {
+      psEls.pwSubmitBtn.disabled = false;
+    }
+  });
+
   psEls.clearBtn?.addEventListener("click", async () => {
     const c = state.psActiveChar;
     if (!c) return;
     if (!confirm(`Clear your chat with ${c.name}?`)) return;
-    const res = await fetch(`/api/personal/messages/${encodeURIComponent(c.id)}`, { method: "DELETE" });
+    const res = await fetch(`/api/personal/messages/${encodeURIComponent(c.id)}`, {
+      method: "DELETE",
+      headers: psHeaders(),
+    });
     if (res.ok && psEls.msgsList) {
+      c.last_message = "";
+      c.message_count = 0;
+      renderPersonalSidebar();
       psEls.msgsList.innerHTML = "";
       const empty = document.createElement("div");
       empty.className = "ps-empty-chat";
@@ -3720,7 +3906,7 @@
     try {
       const res = await fetch("/api/personal/characters", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: psHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({
           name: psEls.charName.value.trim(),
           gender: psEls.charGender.value,
@@ -3732,7 +3918,7 @@
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || "Could not create character.");
-      state.psChars.push(data.character);
+      state.psChars.unshift(data.character);
       psEls.createModal.classList.add("hidden");
       selectPersonalChar(data.character);
     } catch (err) {
@@ -3759,13 +3945,25 @@
     try {
       const res = await fetch("/api/personal/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: psHeaders({ "Content-Type": "application/json" }),
         body: JSON.stringify({ character_id: c.id, message: text }),
       });
       const data = await res.json();
+      if (res.status === 403) {
+        state.psToken = "";
+        closePersonalSpace(false);
+        openPersonalSpace();
+        return;
+      }
       if (!res.ok) throw new Error(data.detail || "Could not send message.");
       const bubbles = (data.assistant_message && data.assistant_message.bubbles) || ["hmm 🙂"];
-      // Deliver 2–3 short bubbles sequentially like WhatsApp with a natural typing pause!
+      // Move this chat to the top of the left sidebar with its latest preview
+      c.last_message = bubbles[bubbles.length - 1] || text;
+      c.last_message_at = Math.floor(Date.now() / 1000);
+      c.message_count = (c.message_count || 0) + 2;
+      state.psChars = [c, ...state.psChars.filter((x) => x.id !== c.id)];
+      renderPersonalSidebar();
+
       const grp = document.createElement("div");
       grp.className = "ps-msg-group assistant";
       psEls.msgsList?.appendChild(grp);
@@ -3794,7 +3992,7 @@
   });
 
   // Return to main chat when clicking New Chat while inside Personal Space
-  els.newChatBtn?.addEventListener("click", closePersonalSpace);
+  els.newChatBtn?.addEventListener("click", () => closePersonalSpace(false));
 
   // Register PWA service worker + live update listener
   if ("serviceWorker" in navigator) {
