@@ -48,6 +48,7 @@ from app.oauth import (
 from app.charts import build_chart_spec_prompt, create_chart_png
 from app.config import DATA_DIR, STATIC_DIR, UPLOADS_DIR, get_public_status, get_settings, mask_secret, update_settings
 from app.db import (
+    get_key_source,
     db_clear_personal_msgs,
     db_create_personal_char,
     db_delete_personal_char,
@@ -682,7 +683,13 @@ APP_CHANGELOG = [
 
 @app.get("/api/health")
 def api_health() -> Dict[str, str]:
-    return {"status": "ok", "app": "NEURON AI", "version": APP_VERSION, "db": "postgresql" if is_postgres() else "sqlite"}
+    return {
+        "status": "ok",
+        "app": "NEURON AI",
+        "version": APP_VERSION,
+        "db": "postgresql" if is_postgres() else "sqlite",
+        "key_source": get_key_source(),
+    }
 
 
 @app.get("/api/version")

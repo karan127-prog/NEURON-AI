@@ -107,8 +107,16 @@ class _PgConnWrapper:
         self._conn.close()
 
 
+_FERNET_KEY_SOURCE = "file"
+
+
+def get_key_source() -> str:
+    _get_fernet()
+    return _FERNET_KEY_SOURCE
+
+
 def _get_fernet() -> Fernet:
-    global _FERNET_CACHE
+    global _FERNET_CACHE, _FERNET_KEY_SOURCE
     if _FERNET_CACHE is not None:
         return _FERNET_CACHE
 
@@ -119,6 +127,18 @@ def _get_fernet() -> Fernet:
         except ValueError:
             derived = base64.urlsafe_b64encode(hashlib.sha256(env_key.encode("utf-8")).digest())
             _FERNET_CACHE = Fernet(derived)
+        _FERNET_KEY_SOURCE = "env"
+        return _FERNET_CACHE
+
+    # On cloud hosts without persistent disk (e.g. Render Free + Neon Postgres),
+    # derive a stable key from DATABASE_URL instead of an ephemeral data/.db_key that vanishes on every deploy!
+    db_url = _get_database_url()
+    if db_url:
+        derived = base64.urlsafe_b64encode(
+            hashlib.sha256(f"neuron-ai-fernet-v1:{db_url}".encode("utf-8")).digest()
+        )
+        _FERNET_CACHE = Fernet(derived)
+        _FERNET_KEY_SOURCE = "database_url"
         return _FERNET_CACHE
 
     DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -133,6 +153,7 @@ def _get_fernet() -> Fernet:
             pass
 
     _FERNET_CACHE = Fernet(raw_key)
+    _FERNET_KEY_SOURCE = "file"
     return _FERNET_CACHE
 
 
@@ -921,7 +942,7 @@ def _load_chat_messages(conn: sqlite3.Connection, chat_id: str) -> List[Dict[str
         messages.append(
             {
                 "role": mr["role"],
-                "content": decrypt_text(mr["content_enc"], ""),
+                "content": decrypt_text(mr["content_enc"], "(Message saved before permanent encryption key — unreadable)"),
                 **meta,
             }
         )
