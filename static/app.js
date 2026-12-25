@@ -115,6 +115,12 @@
     updateApplyBtn: document.getElementById("update-apply-btn"),
     updateLaterBtn: document.getElementById("update-later-btn"),
     settingsUpdateNowBtn: document.getElementById("settings-update-now-btn"),
+    whatsNewOpenBtn: document.getElementById("whats-new-open-btn"),
+    whatsNewModal: document.getElementById("whats-new-modal"),
+    whatsNewTitle: document.getElementById("whats-new-title"),
+    whatsNewList: document.getElementById("whats-new-list"),
+    whatsNewOkBtn: document.getElementById("whats-new-ok-btn"),
+    settingsSearchInput: document.getElementById("settings-search-input"),
     appVersionLabel: document.getElementById("app-version-label"),
     appUpdateStatus: document.getElementById("app-update-status"),
     biometricEnableBtn: document.getElementById("biometric-enable-btn"),
@@ -1802,16 +1808,32 @@
     }
   }
 
+  function switchDataSubtab(subId) {
+    document.querySelectorAll(".subtab-btn").forEach((b) => b.classList.toggle("active", b.dataset.subtab === subId));
+    document.querySelectorAll(".subtab-pane").forEach((p) => p.classList.toggle("active", p.id === subId));
+    if (subId === "sub-saved") loadSavedMessages();
+    if (subId === "sub-files") fetchFiles();
+    if (subId === "sub-memory") loadMemory();
+    if (subId === "sub-reminders") loadReminders();
+  }
+
   function switchSettingsTab(tabId) {
+    // Map legacy tab names cleanly to new 3-tab structure
+    const subMap = { "tab-saved": "sub-saved", "tab-files": "sub-files", "tab-memory": "sub-memory", "tab-reminders": "sub-reminders" };
+    if (subMap[tabId]) {
+      const targetSub = subMap[tabId];
+      tabId = "tab-data";
+      switchDataSubtab(targetSub);
+    }
     if ((tabId === "tab-keys" || tabId === "tab-admin") && state.user?.role !== "admin") {
       tabId = "tab-prefs";
     }
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabId));
     document.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === tabId));
-    if (tabId === "tab-memory") loadMemory();
-    if (tabId === "tab-saved") loadSavedMessages();
-    if (tabId === "tab-files") fetchFiles();
-    if (tabId === "tab-reminders") loadReminders();
+    if (tabId === "tab-data") {
+      const activeSub = document.querySelector(".subtab-btn.active")?.dataset?.subtab || "sub-saved";
+      switchDataSubtab(activeSub);
+    }
     if (tabId === "tab-admin") {
       loadAdminUsers();
       loadAnnouncement(true);
@@ -2148,6 +2170,7 @@
     await loadModels();
     await loadReminders();
     await loadAnnouncement(false);
+    checkForAppUpdate(false);
     if (!state._reminderTimer) {
       state._reminderTimer = setInterval(checkDueReminders, 20000);
     }
@@ -2295,6 +2318,34 @@
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => switchSettingsTab(btn.dataset.tab));
+  });
+
+  document.querySelectorAll(".subtab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => switchDataSubtab(btn.dataset.subtab));
+  });
+
+  els.settingsSearchInput?.addEventListener("input", () => {
+    const q = (els.settingsSearchInput.value || "").trim().toLowerCase();
+    document.querySelectorAll(".settings-group").forEach((grp) => {
+      if (!q) {
+        grp.classList.remove("hidden");
+        return;
+      }
+      const hay = (grp.dataset.search || "") + " " + (grp.textContent || "");
+      grp.classList.toggle("hidden", !hay.toLowerCase().includes(q));
+    });
+    if (q) {
+      // Auto-switch to whichever visible tab holds a match
+      const inPrefs = [...document.querySelectorAll("#tab-prefs .settings-group")].some((g) => !g.classList.contains("hidden"));
+      const inAccount = [...document.querySelectorAll("#tab-account .settings-group")].some((g) => !g.classList.contains("hidden"));
+      if (!inPrefs && inAccount) {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "tab-account"));
+        document.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === "tab-account"));
+      } else if (inPrefs) {
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "tab-prefs"));
+        document.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === "tab-prefs"));
+      }
+    }
   });
 
   els.refreshModelsBtn.addEventListener("click", loadModels);
@@ -2749,6 +2800,30 @@
 
   els.updateApplyBtn?.addEventListener("click", applyAppUpdate);
 
+  let latestChangelog = [];
+  const SEEN_WHATS_NEW_KEY = "neuron_seen_whats_new_v1";
+
+  function openWhatsNewModal(version, items) {
+    if (!els.whatsNewModal || !els.whatsNewList) return;
+    const list = Array.isArray(items) && items.length ? items : latestChangelog;
+    els.whatsNewTitle.textContent = version ? `✨ What's New in v${version}` : "✨ What's New";
+    els.whatsNewList.innerHTML = (list && list.length
+      ? list
+      : ["Performance improvements, bug fixes, and smoother chat experience."]
+    ).map((t) => `<li>${escapeHtml(t)}</li>`).join("");
+    els.whatsNewModal.classList.remove("hidden");
+  }
+
+  els.whatsNewOpenBtn?.addEventListener("click", () => {
+    els.settingsModal.classList.add("hidden");
+    openWhatsNewModal(latestServerVersion, latestChangelog);
+  });
+
+  els.whatsNewOkBtn?.addEventListener("click", () => {
+    if (latestServerVersion) localStorage.setItem(SEEN_WHATS_NEW_KEY, latestServerVersion);
+    els.whatsNewModal.classList.add("hidden");
+  });
+
   async function checkForAppUpdate(manual = false) {
     try {
       const res = await fetch("/api/version", { cache: "no-store" });
@@ -2756,11 +2831,19 @@
       const data = await res.json();
       const serverVer = String(data.version || "").trim();
       const notes = String(data.notes || "").trim();
+      latestChangelog = Array.isArray(data.changelog) ? data.changelog : (notes ? [notes] : []);
       if (!serverVer) return;
       latestServerVersion = serverVer;
       const localVer = localStorage.getItem(APP_VERSION_KEY);
+      const seenVer = localStorage.getItem(SEEN_WHATS_NEW_KEY);
 
       if (els.appVersionLabel) els.appVersionLabel.textContent = `NEURON AI v${serverVer}`;
+
+      // Automatically show "What's New" once per version for EVERY user!
+      if (state.user && seenVer !== serverVer) {
+        openWhatsNewModal(serverVer, latestChangelog);
+      }
+
       if (!localVer) {
         localStorage.setItem(APP_VERSION_KEY, serverVer);
         if (els.appUpdateStatus) els.appUpdateStatus.textContent = "You're on the latest version.";

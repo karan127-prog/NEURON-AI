@@ -1011,6 +1011,95 @@ html, body {
 .tab-pane.active { display: flex; }
 .tab-pane > * { flex-shrink: 0; min-width: 0; }
 
+/* Clean Spacious Settings Redesign */
+.settings-search-wrap {
+  padding: 12px 22px 0;
+  flex-shrink: 0;
+}
+
+.settings-group {
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings-group-title {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+}
+
+.settings-group .chat-lock-row,
+.settings-group .byok-card {
+  background: transparent;
+  border: none;
+  padding: 0;
+}
+
+.row-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+
+.subtab-bar {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+}
+
+.subtab-btn {
+  background: transparent;
+  border: none;
+  border-radius: 9px;
+  padding: 8px 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+.subtab-btn.active {
+  background: #e5e5e5;
+  color: #0a0a0a;
+}
+
+[data-theme="light"] .subtab-btn.active {
+  background: #262626;
+  color: #ffffff;
+}
+
+.subtab-pane {
+  display: none;
+  flex-direction: column;
+  gap: 12px;
+}
+.subtab-pane.active { display: flex; }
+
+.whats-new-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  color: var(--text);
+}
+
 /* Chat Folders */
 .folder-pills {
   display: flex;
@@ -1815,6 +1904,19 @@ html, body {
   }
   .chat-lock-row .btn {
     width: 100%;
+  }
+  .settings-search-wrap {
+    padding: 10px 14px 0;
+  }
+  .settings-group {
+    padding: 14px;
+  }
+  .row-actions {
+    width: 100%;
+    justify-content: stretch;
+  }
+  .row-actions .btn {
+    flex: 1 1 auto;
   }
   .byok-card .model-row,
   .tab-pane .section-head {

@@ -15,7 +15,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=31" />
+  <link rel="stylesheet" href="/static/styles.css?v=32" />
 </head>
 <body>
   <!-- Native-style App Launch Splash Screen -->
@@ -309,189 +309,219 @@
         <button class="icon-btn ghost-btn" data-close="settings-modal">✕</button>
       </div>
 
+      <div class="settings-search-wrap">
+        <input id="settings-search-input" type="search" class="chat-search" placeholder="Search settings (voice, pin, key, update…)" aria-label="Search settings" />
+      </div>
+
       <div class="tabs-bar" role="tablist">
-        <button type="button" class="tab-btn active" data-tab="tab-prefs">Preferences</button>
-        <button type="button" class="tab-btn" data-tab="tab-saved">Saved</button>
-        <button type="button" class="tab-btn" data-tab="tab-files">Files</button>
-        <button type="button" class="tab-btn" data-tab="tab-memory">Memory</button>
-        <button type="button" class="tab-btn" data-tab="tab-reminders">Reminders</button>
+        <button type="button" class="tab-btn active" data-tab="tab-prefs">General</button>
+        <button type="button" class="tab-btn" data-tab="tab-account">Account</button>
+        <button type="button" class="tab-btn" data-tab="tab-data">Data</button>
         <button type="button" class="tab-btn admin-only" data-tab="tab-keys">API Keys</button>
         <button type="button" class="tab-btn admin-only" data-tab="tab-admin">Admin</button>
       </div>
 
       <div class="modal-body">
-        <!-- Tab 1: Preferences -->
+        <!-- Tab 1: General (Spacious Grouped Cards) -->
         <div id="tab-prefs" class="tab-pane active">
-          <div class="prefs-grid">
-            <div class="form-group">
-              <label for="provider-select">Active Brain</label>
-              <select id="provider-select" class="input-select">
-                <option value="gemini">Google Gemini (Recommended)</option>
-                <option value="ollama">Ollama (100% Offline)</option>
-                <option value="openai_compat">NVIDIA / OpenRouter / Groq</option>
-              </select>
-            </div>
-
-            <div class="form-group">
-              <label for="model-select">Model</label>
-              <div class="model-row">
-                <select id="model-select" class="input-select">
-                  <option value="auto">Auto (Best available)</option>
+          <div class="settings-group" data-search="brain model speed fast deep think language india personality vibe romantic friendly mode">
+            <div class="settings-group-title">AI &amp; Style</div>
+            <div class="prefs-grid">
+              <div class="form-group">
+                <label for="provider-select">Active Brain</label>
+                <select id="provider-select" class="input-select">
+                  <option value="gemini">Google Gemini (Recommended)</option>
+                  <option value="ollama">Ollama (100% Offline)</option>
+                  <option value="openai_compat">NVIDIA / OpenRouter / Groq</option>
                 </select>
-                <button id="refresh-models-btn" class="icon-btn" title="Refresh models">↻</button>
               </div>
-            </div>
 
-            <div class="form-group">
-              <label>Response Speed</label>
-              <div class="speed-toggle" role="group">
-                <button type="button" class="speed-btn active" data-speed="fast">⚡ Fast (&lt;3s)</button>
-                <button type="button" class="speed-btn" data-speed="smart">🧠 Deep Think</button>
+              <div class="form-group">
+                <label for="model-select">Model</label>
+                <div class="model-row">
+                  <select id="model-select" class="input-select">
+                    <option value="auto">Auto (Best available)</option>
+                  </select>
+                  <button id="refresh-models-btn" class="icon-btn" title="Refresh models">↻</button>
+                </div>
               </div>
-            </div>
 
-            <div class="form-group">
-              <label for="language-select">Reply Language (India)</label>
-              <select id="language-select" class="input-select">
-                <option value="en">English</option>
-              </select>
-            </div>
+              <div class="form-group">
+                <label>Response Speed</label>
+                <div class="speed-toggle" role="group">
+                  <button type="button" class="speed-btn active" data-speed="fast">⚡ Fast (&lt;3s)</button>
+                  <button type="button" class="speed-btn" data-speed="smart">🧠 Deep Think</button>
+                </div>
+              </div>
 
-            <div class="form-group">
-              <label for="personality-select">Personality / Vibe</label>
-              <select id="personality-select" class="input-select">
-                <option value="friendly">😊 Normal / Super Friendly</option>
-                <option value="romantic">💕 Romantic &amp; Intimate</option>
-                <option value="professional">🎯 Professional &amp; Polished</option>
-                <option value="concise">⚡ Friendly &amp; Super Short</option>
-              </select>
-            </div>
+              <div class="form-group">
+                <label for="language-select">Reply Language</label>
+                <select id="language-select" class="input-select">
+                  <option value="en">English</option>
+                </select>
+              </div>
 
-            <div class="form-group">
-              <label for="mode-select">Assistant Mode</label>
-              <select id="mode-select" class="input-select">
-                <option value="general">🌟 General Assistant</option>
-                <option value="coder">💻 Coding Tutor &amp; Debugger</option>
-                <option value="study">📚 Study Buddy &amp; Exam Coach</option>
-                <option value="writer">✍️ Writer &amp; Editor</option>
-                <option value="translator">🌐 Accurate Translator</option>
-                <option value="interview">🎤 Interview &amp; Career Coach</option>
-              </select>
+              <div class="form-group">
+                <label for="personality-select">Personality / Vibe</label>
+                <select id="personality-select" class="input-select">
+                  <option value="friendly">😊 Normal / Super Friendly</option>
+                  <option value="romantic">💕 Romantic &amp; Intimate</option>
+                  <option value="professional">🎯 Professional &amp; Polished</option>
+                  <option value="concise">⚡ Friendly &amp; Super Short</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="mode-select">Assistant Mode</label>
+                <select id="mode-select" class="input-select">
+                  <option value="general">🌟 General Assistant</option>
+                  <option value="coder">💻 Coding Tutor &amp; Debugger</option>
+                  <option value="study">📚 Study Buddy &amp; Exam Coach</option>
+                  <option value="writer">✍️ Writer &amp; Editor</option>
+                  <option value="translator">🌐 Accurate Translator</option>
+                  <option value="interview">🎤 Interview &amp; Career Coach</option>
+                </select>
+              </div>
             </div>
           </div>
 
-          <div class="toggles-stack">
-            <label class="web-toggle">
-              <input type="checkbox" id="web-search-toggle" />
-              <span id="web-search-label">🌐 Live Web Search (Tavily)</span>
-            </label>
-            <label class="web-toggle">
-              <input type="checkbox" id="auto-speak-toggle" />
-              <span>🔊 Auto-speak replies (Indian Female Voice)</span>
-            </label>
+          <div class="settings-group" data-search="voice speak audio web search tavily internet">
+            <div class="settings-group-title">Voice &amp; Web</div>
+            <div class="toggles-stack">
+              <label class="web-toggle">
+                <input type="checkbox" id="auto-speak-toggle" />
+                <span>🔊 Auto-speak replies (Indian Female Voice)</span>
+              </label>
+              <label class="web-toggle">
+                <input type="checkbox" id="web-search-toggle" />
+                <span id="web-search-label">🌐 Smart Web Search (Tavily)</span>
+              </label>
+            </div>
           </div>
 
+          <div class="settings-group" data-search="app version update what's new install check updates">
+            <div class="settings-group-title">App &amp; Updates</div>
+            <div class="chat-lock-row app-update-card">
+              <div>
+                <strong id="app-version-label">NEURON AI App</strong>
+                <div id="app-update-status" class="field-help">Auto-updates enabled via server sync.</div>
+              </div>
+              <div class="row-actions">
+                <button id="settings-update-now-btn" type="button" class="btn btn-primary btn-sm hidden">Update Now</button>
+                <button id="whats-new-open-btn" type="button" class="btn btn-secondary btn-sm">What's New</button>
+                <button id="install-app-btn" type="button" class="btn btn-primary btn-sm hidden">Install App</button>
+                <button id="check-update-btn" type="button" class="btn btn-secondary btn-sm">Check Updates</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Account & Security -->
+        <div id="tab-account" class="tab-pane">
           <div id="privacy-badge" class="privacy-badge cloud">
             <span class="dot"></span>
             <span id="privacy-text">Cloud API · Don't upload secrets on free tier</span>
           </div>
 
-          <div class="chat-lock-row">
-            <div>
-              <strong>🔒 Private Chat Lock PIN</strong>
-              <div id="chat-lock-status-text" class="field-help">No PIN set yet. Lock any chat so others on this account can't read it.</div>
-            </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-              <button id="biometric-enable-btn" type="button" class="btn btn-secondary btn-sm hidden">Fingerprint</button>
-              <button id="chat-lock-pin-btn" type="button" class="btn btn-secondary btn-sm">Set PIN</button>
-            </div>
-          </div>
-
-          <div class="chat-lock-row app-update-card">
-            <div>
-              <strong id="app-version-label">NEURON AI App</strong>
-              <div id="app-update-status" class="field-help">Auto-updates enabled via server sync.</div>
-            </div>
-            <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
-              <button id="settings-update-now-btn" type="button" class="btn btn-primary btn-sm hidden">Update Now</button>
-              <button id="install-app-btn" type="button" class="btn btn-primary btn-sm hidden">Install App</button>
-              <button id="check-update-btn" type="button" class="btn btn-secondary btn-sm">Check Updates</button>
+          <div class="settings-group" data-search="pin lock private chat fingerprint biometric security">
+            <div class="settings-group-title">Private Chat Lock</div>
+            <div class="chat-lock-row">
+              <div>
+                <strong>🔒 Lock PIN &amp; Fingerprint</strong>
+                <div id="chat-lock-status-text" class="field-help">No PIN set yet. Lock any chat so others on this account can't read it.</div>
+              </div>
+              <div class="row-actions">
+                <button id="biometric-enable-btn" type="button" class="btn btn-secondary btn-sm hidden">Fingerprint</button>
+                <button id="chat-lock-pin-btn" type="button" class="btn btn-secondary btn-sm">Set PIN</button>
+              </div>
             </div>
           </div>
 
-          <div class="form-group byok-card">
-            <label for="user-gemini-key-input">Your Personal Gemini API Key <span id="user-key-preview" class="key-preview"></span></label>
-            <div class="model-row">
-              <input id="user-gemini-key-input" type="password" class="input-text" placeholder="Optional: AQ.… (avoid shared rate limits)" autocomplete="off" />
-              <button id="user-key-save-btn" type="button" class="btn btn-primary btn-sm">Save</button>
-              <button id="user-key-clear-btn" type="button" class="btn btn-secondary btn-sm hidden">Clear</button>
+          <div class="settings-group" data-search="gemini api key personal byok quota">
+            <div class="settings-group-title">Personal API Key (Optional)</div>
+            <div class="form-group byok-card">
+              <label for="user-gemini-key-input">Your Gemini API Key <span id="user-key-preview" class="key-preview"></span></label>
+              <div class="model-row">
+                <input id="user-gemini-key-input" type="password" class="input-text" placeholder="Optional: AQ.… (no shared limits)" autocomplete="off" />
+                <button id="user-key-save-btn" type="button" class="btn btn-primary btn-sm">Save</button>
+                <button id="user-key-clear-btn" type="button" class="btn btn-secondary btn-sm hidden">Clear</button>
+              </div>
+              <div class="field-help">Stored encrypted just for your account. Uses your own free Google AI Studio quota!</div>
+              <div id="user-key-feedback" class="settings-feedback hidden"></div>
             </div>
-            <div class="field-help">Stored encrypted just for your account. Uses your own free quota from Google AI Studio!</div>
-            <div id="user-key-feedback" class="settings-feedback hidden"></div>
           </div>
 
-          <div class="chat-lock-row">
-            <div>
-              <strong>Account &amp; Privacy</strong>
-              <div class="field-help"><a href="/privacy" style="color:var(--text);">Privacy Policy</a> · Permanently delete your account &amp; data.</div>
+          <div class="settings-group" data-search="privacy policy delete account data remove">
+            <div class="settings-group-title">Privacy &amp; Data</div>
+            <div class="chat-lock-row">
+              <div>
+                <strong>Account Deletion</strong>
+                <div class="field-help"><a href="/privacy" style="color:var(--text);">Privacy Policy</a> · Permanently remove your account &amp; all data.</div>
+              </div>
+              <button id="delete-account-open-btn" type="button" class="btn btn-danger btn-sm">Delete Account</button>
             </div>
-            <button id="delete-account-open-btn" type="button" class="btn btn-danger btn-sm">Delete Account</button>
           </div>
         </div>
 
-        <!-- Tab: Starred / Saved Messages -->
-        <div id="tab-saved" class="tab-pane">
-          <div class="file-hint">Messages you starred (★ Save) are stored encrypted for quick reference anytime.</div>
-          <div id="saved-list" class="mem-list" style="max-height:420px;">
-            <div class="empty-history">No saved messages yet. Tap ★ Save on any reply!</div>
-          </div>
-        </div>
-
-        <!-- Tab 2: Knowledge Files -->
-        <div id="tab-files" class="tab-pane">
-          <div class="section-head">
-            <span class="file-hint">Checked files are attached to your next question.</span>
-            <button id="sidebar-upload-btn" class="btn btn-primary btn-sm">＋ Upload File</button>
-          </div>
-          <div id="file-list" class="file-list modal-file-list">
-            <div class="empty-files">No files uploaded yet.<br />Drag &amp; drop PDF, Excel, Word, Images, or Text anywhere.</div>
-          </div>
-        </div>
-
-        <!-- Tab 3: Memory & Creator -->
-        <div id="tab-memory" class="tab-pane">
-          <div class="form-group">
-            <label for="mem-creator">Creator / Builder Name</label>
-            <input id="mem-creator" type="text" class="input-text" placeholder="Karan Kumar" />
-            <div class="field-help">NEURON AI proudly credits this creator whenever asked who built it.</div>
+        <!-- Tab 3: Data (Saved, Files, Memory, Reminders) -->
+        <div id="tab-data" class="tab-pane">
+          <div class="subtab-bar" role="tablist">
+            <button type="button" class="subtab-btn active" data-subtab="sub-saved">Saved</button>
+            <button type="button" class="subtab-btn" data-subtab="sub-files">Files</button>
+            <button type="button" class="subtab-btn" data-subtab="sub-memory">Memory</button>
+            <button type="button" class="subtab-btn" data-subtab="sub-reminders">Reminders</button>
           </div>
 
-          <div class="form-group">
-            <label for="mem-new-input">Remember something about you</label>
-            <div class="model-row">
-              <input id="mem-new-input" type="text" class="input-text" placeholder="e.g. I prefer Hinglish explanations" />
-              <button id="mem-add-btn" type="button" class="btn btn-primary btn-sm">Add</button>
+          <div id="sub-saved" class="subtab-pane active">
+            <div class="file-hint">Messages you starred (★ Save) are stored encrypted for quick reference anytime.</div>
+            <div id="saved-list" class="mem-list" style="max-height:420px;">
+              <div class="empty-history">No saved messages yet. Tap ★ Save on any reply!</div>
             </div>
           </div>
 
-          <div id="mem-list" class="mem-list"></div>
-          <div id="mem-feedback" class="settings-feedback hidden"></div>
-          <div class="pane-foot">
-            <button id="save-memory-btn" class="btn btn-primary btn-sm">Save Memory</button>
-          </div>
-        </div>
-
-        <!-- Tab: Reminders -->
-        <div id="tab-reminders" class="tab-pane">
-          <div class="form-group">
-            <label for="rem-text-input">New Reminder (or just type "remind me in 10 minutes to ..." in chat!)</label>
-            <input id="rem-text-input" type="text" class="input-text" placeholder="e.g. Revise DBMS notes" />
-            <div class="model-row">
-              <input id="rem-time-input" type="datetime-local" class="input-text" />
-              <button id="rem-add-btn" type="button" class="btn btn-primary btn-sm">Add</button>
+          <div id="sub-files" class="subtab-pane">
+            <div class="section-head">
+              <span class="file-hint">Checked files are attached to your next question.</span>
+              <button id="sidebar-upload-btn" class="btn btn-primary btn-sm">＋ Upload File</button>
+            </div>
+            <div id="file-list" class="file-list modal-file-list">
+              <div class="empty-files">No files uploaded yet.<br />Drag &amp; drop PDF, Excel, Word, Images, or Text anywhere.</div>
             </div>
           </div>
-          <div id="rem-list" class="mem-list"></div>
+
+          <div id="sub-memory" class="subtab-pane">
+            <div class="form-group">
+              <label for="mem-creator">Creator / Builder Name</label>
+              <input id="mem-creator" type="text" class="input-text" placeholder="Karan Kumar" />
+              <div class="field-help">NEURON AI proudly credits this creator whenever asked who built it.</div>
+            </div>
+
+            <div class="form-group">
+              <label for="mem-new-input">Remember something about you</label>
+              <div class="model-row">
+                <input id="mem-new-input" type="text" class="input-text" placeholder="e.g. I prefer Hinglish explanations" />
+                <button id="mem-add-btn" type="button" class="btn btn-primary btn-sm">Add</button>
+              </div>
+            </div>
+
+            <div id="mem-list" class="mem-list"></div>
+            <div id="mem-feedback" class="settings-feedback hidden"></div>
+            <div class="pane-foot">
+              <button id="save-memory-btn" class="btn btn-primary btn-sm">Save Memory</button>
+            </div>
+          </div>
+
+          <div id="sub-reminders" class="subtab-pane">
+            <div class="form-group">
+              <label for="rem-text-input">New Reminder (or type "remind me in 10 minutes to ..." in chat)</label>
+              <input id="rem-text-input" type="text" class="input-text" placeholder="e.g. Revise DBMS notes" />
+              <div class="model-row">
+                <input id="rem-time-input" type="datetime-local" class="input-text" />
+                <button id="rem-add-btn" type="button" class="btn btn-primary btn-sm">Add</button>
+              </div>
+            </div>
+            <div id="rem-list" class="mem-list"></div>
+          </div>
         </div>
 
         <!-- Tab 4: API Keys & Voice -->
@@ -693,6 +723,23 @@
     </div>
   </div>
 
+  <!-- Automatic What's New Popup Modal (shown once per version to all users) -->
+  <div id="whats-new-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="whats-new-title">
+    <div class="modal-backdrop" data-close="whats-new-modal"></div>
+    <div class="modal-card modal-pin">
+      <div class="modal-head">
+        <h2 id="whats-new-title">✨ What's New</h2>
+        <button class="icon-btn ghost-btn" data-close="whats-new-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <ul id="whats-new-list" class="whats-new-list"></ul>
+        <div class="pane-foot">
+          <button id="whats-new-ok-btn" type="button" class="btn btn-primary full-width">Got it</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Preview Modal -->
   <div id="preview-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" data-close="preview-modal"></div>
@@ -705,6 +752,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=31"></script>
+  <script src="/static/app.js?v=32"></script>
 </body>
 </html>

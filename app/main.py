@@ -521,8 +521,15 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-APP_VERSION = "2.3.0"
-APP_UPDATE_NOTES = "Chat Folders, Starred Messages, Share Links, Slash Commands (/), Fingerprint Lock, Admin Announcements, MP3 Download, Groq Auto-Fallback & fixed Mobile Settings UI!"
+APP_VERSION = "2.4.0"
+APP_UPDATE_NOTES = "Clean redesigned Settings UI with search & automatic What's New popup for all users!"
+APP_CHANGELOG = [
+    "Redesigned Settings into 3 clean tabs (General, Account, Data) with live Search.",
+    "Automatic What's New popup notifies every user about new updates.",
+    "Settings → General → App & Updates keeps an Update Now button even after clicking Later.",
+    "Chat Folders, ★ Saved Messages, Read-Only Share Links, Slash Commands (/) & MP3 Download.",
+    "Fingerprint Unlock option for Private Chats & Groq/OpenRouter auto-fallback.",
+]
 
 
 @app.get("/api/health")
@@ -531,8 +538,8 @@ def api_health() -> Dict[str, str]:
 
 
 @app.get("/api/version")
-def api_version() -> Dict[str, str]:
-    return {"version": APP_VERSION, "notes": APP_UPDATE_NOTES, "app": "NEURON AI"}
+def api_version() -> Dict[str, Any]:
+    return {"version": APP_VERSION, "notes": APP_UPDATE_NOTES, "changelog": APP_CHANGELOG, "app": "NEURON AI"}
 
 
 @app.get("/privacy")
