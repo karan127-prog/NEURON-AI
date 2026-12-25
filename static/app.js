@@ -234,6 +234,7 @@
     previewBody: document.getElementById("preview-body"),
     dropOverlay: document.getElementById("drop-overlay"),
     authScreen: document.getElementById("auth-screen"),
+    authCloseBtn: document.getElementById("auth-close-btn"),
     authTitle: document.getElementById("auth-title"),
     authSubtitle: document.getElementById("auth-subtitle"),
     authTabs: document.getElementById("auth-tabs"),
@@ -247,6 +248,14 @@
     authError: document.getElementById("auth-error"),
     authSubmitBtn: document.getElementById("auth-submit-btn"),
     oauthSection: document.getElementById("oauth-section"),
+    mainPanel: document.getElementById("main-panel"),
+    topbarLoginBtn: document.getElementById("topbar-login-btn"),
+    topbarSignupBtn: document.getElementById("topbar-signup-btn"),
+    sidebarLoginBtn: document.getElementById("sidebar-login-btn"),
+    guestNewChatBtn: document.getElementById("guest-new-chat-btn"),
+    guestImagesBtn: document.getElementById("guest-images-btn"),
+    guestSettingsBtn: document.getElementById("guest-settings-btn"),
+    whatCanYouDoBtn: document.getElementById("what-can-you-do-btn"),
     userAvatar: document.getElementById("user-avatar"),
     userDisplayName: document.getElementById("user-display-name"),
     userRoleBadge: document.getElementById("user-role-badge"),
@@ -1311,6 +1320,10 @@
   }
 
   async function uploadFiles(fileList) {
+    if (!state.user) {
+      openAuthModal("login");
+      return;
+    }
     const files = Array.from(fileList || []);
     if (!files.length) return;
     setUploadToast(`Uploading ${files.length} file${files.length > 1 ? "s" : ""}…`);
@@ -1384,6 +1397,7 @@
     const hasMsgs = state.messages.length > 0;
     els.welcomeView.classList.toggle("hidden", hasMsgs);
     els.messagesList.classList.toggle("hidden", !hasMsgs);
+    els.mainPanel?.classList.toggle("home-empty", !hasMsgs);
     els.messagesList.innerHTML = "";
 
     state.messages.forEach((msg, idx) => {
@@ -1560,6 +1574,10 @@
   }
 
   async function sendMessage(overrideText) {
+    if (!state.user) {
+      openAuthModal("login");
+      return;
+    }
     if (state.busy) return;
     stopSpeaking();
     const text = (overrideText !== undefined ? overrideText : els.chatInput.value).trim();
@@ -2016,6 +2034,29 @@
     });
   }
 
+  function updateGuestUI() {
+    const isGuest = !state.user;
+    document.querySelectorAll(".guest-only").forEach((el) => el.classList.toggle("hidden", !isGuest));
+    document.querySelectorAll(".authed-only").forEach((el) => el.classList.toggle("hidden", isGuest));
+    if (isGuest) {
+      els.mainPanel?.classList.add("home-empty");
+      els.welcomeView?.classList.remove("hidden");
+      els.messagesList?.classList.add("hidden");
+      els.setupBanner?.classList.add("hidden");
+      els.lockChatBtn?.classList.add("hidden");
+    }
+  }
+
+  function openAuthModal(mode = "login") {
+    closeMobileDrawer();
+    setAuthMode(state.setupRequired ? "signup" : mode);
+    els.authScreen.classList.remove("hidden");
+  }
+
+  function closeAuthModal() {
+    els.authScreen.classList.add("hidden");
+  }
+
   function setAuthMode(mode) {
     state.authMode = mode;
     els.authError.classList.add("hidden");
@@ -2030,14 +2071,10 @@
       els.authSubtitle.textContent = "You're first! This account will be the Admin with full control over API keys & users.";
       els.authDisplayName.value = els.authDisplayName.value || "Karan Kumar";
       els.authSubmitBtn.textContent = "Create Admin Account";
-    } else if (isSignup) {
-      els.authTitle.textContent = "Create User Account";
-      els.authSubtitle.textContent = "Sign up to chat, use voice, upload files & create documents privately.";
-      els.authSubmitBtn.textContent = "Sign Up";
     } else {
-      els.authTitle.textContent = "Welcome back";
-      els.authSubtitle.textContent = "Sign in to continue to NEURON AI.";
-      els.authSubmitBtn.textContent = "Login";
+      els.authTitle.textContent = "Log in or sign up";
+      els.authSubtitle.textContent = "You'll get smarter responses and can upload files, images, and more.";
+      els.authSubmitBtn.textContent = "Continue";
     }
   }
 
@@ -2147,6 +2184,7 @@
 
   async function bootWorkspace() {
     applyUserRoleUI();
+    updateGuestUI();
     els.authScreen.classList.add("hidden");
     await loadChatsFromServer();
     renderChatHistory();
@@ -2299,6 +2337,10 @@
 
   els.createMenuBtn.addEventListener("click", (e) => {
     e.stopPropagation();
+    if (!state.user) {
+      openAuthModal("login");
+      return;
+    }
     els.createMenu.classList.toggle("hidden");
   });
   document.addEventListener("click", (e) => {
@@ -2347,9 +2389,21 @@
   });
 
   els.refreshModelsBtn.addEventListener("click", loadModels);
-  els.attachBtn.addEventListener("click", () => els.fileInput.click());
+  els.attachBtn.addEventListener("click", () => {
+    if (!state.user) {
+      openAuthModal("login");
+      return;
+    }
+    els.fileInput.click();
+  });
   els.sidebarUploadBtn.addEventListener("click", () => els.fileInput.click());
-  els.micBtn.addEventListener("click", toggleMic);
+  els.micBtn.addEventListener("click", () => {
+    if (!state.user) {
+      openAuthModal("login");
+      return;
+    }
+    toggleMic();
+  });
   els.fileInput.addEventListener("change", () => {
     uploadFiles(els.fileInput.files);
     els.fileInput.value = "";
@@ -2530,8 +2584,35 @@
   // Auth events
   els.authTabLogin.addEventListener("click", () => setAuthMode("login"));
   els.authTabSignup.addEventListener("click", () => setAuthMode("signup"));
+  els.authCloseBtn?.addEventListener("click", closeAuthModal);
+  els.authScreen?.addEventListener("click", (e) => {
+    if (e.target === els.authScreen) closeAuthModal();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && els.authScreen && !els.authScreen.classList.contains("hidden")) {
+      closeAuthModal();
+    }
+  });
+  els.topbarLoginBtn?.addEventListener("click", () => openAuthModal("login"));
+  els.topbarSignupBtn?.addEventListener("click", () => openAuthModal("signup"));
+  els.sidebarLoginBtn?.addEventListener("click", () => openAuthModal("login"));
+  els.guestNewChatBtn?.addEventListener("click", () => {
+    closeMobileDrawer();
+    els.chatInput?.focus();
+  });
+  els.guestImagesBtn?.addEventListener("click", () => openAuthModal("login"));
+  els.guestSettingsBtn?.addEventListener("click", () => openAuthModal("login"));
+  els.whatCanYouDoBtn?.addEventListener("click", () => {
+    const prompt = "What can you do? Show me your key capabilities briefly.";
+    if (!state.user) {
+      els.chatInput.value = prompt;
+      openAuthModal("login");
+      return;
+    }
+    sendMessage(prompt);
+  });
 
-  document.querySelectorAll(".oauth-btn").forEach((btn) => {
+  document.querySelectorAll(".oauth-pill-btn, .oauth-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const provider = btn.dataset.oauth;
       if (!provider) return;
@@ -2581,8 +2662,8 @@
     state.files = [];
     state.selectedFileIds.clear();
     els.settingsModal.classList.add("hidden");
-    setAuthMode("login");
-    els.authScreen.classList.remove("hidden");
+    updateGuestUI();
+    closeAuthModal();
   });
 
   els.adminRefreshBtn.addEventListener("click", loadAdminUsers);
@@ -2732,7 +2813,13 @@
     }
   });
 
-  els.voiceCallBtn.addEventListener("click", startVoiceCall);
+  els.voiceCallBtn.addEventListener("click", () => {
+    if (!state.user) {
+      openAuthModal("login");
+      return;
+    }
+    startVoiceCall();
+  });
   els.voiceEndBtn.addEventListener("click", endVoiceCall);
   els.voiceMuteBtn.addEventListener("click", () => {
     state.voiceMuted = !state.voiceMuted;
@@ -3303,18 +3390,17 @@
         if (action === "new") startNewChat();
         else if (action === "voice") startVoiceCall();
       } else {
-        setAuthMode(state.setupRequired ? "signup" : "login");
-        els.authScreen.classList.remove("hidden");
+        updateGuestUI();
         const authErr = new URLSearchParams(window.location.search).get("auth_error");
         if (authErr && els.authError) {
+          openAuthModal(state.setupRequired ? "signup" : "login");
           els.authError.textContent = authErr;
           els.authError.classList.remove("hidden");
           window.history.replaceState({}, "", window.location.pathname);
         }
       }
     } catch {
-      setAuthMode("login");
-      els.authScreen.classList.remove("hidden");
+      updateGuestUI();
     } finally {
       hideSplashScreen();
     }

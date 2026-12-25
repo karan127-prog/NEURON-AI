@@ -536,12 +536,12 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-APP_VERSION = "2.6.1"
-APP_UPDATE_NOTES = "Added X (Twitter) Sign-In and removed Phone OTP for a cleaner, 100% free login experience!"
+APP_VERSION = "2.7.0"
+APP_UPDATE_NOTES = "Fresh ChatGPT-style home screen and sleek Log in or sign up popup modal!"
 APP_CHANGELOG = [
-    "Sign in or Sign up with Google, GitHub, Facebook, or X (Twitter) (OAuth 2.0 + PKCE).",
-    "Removed paid SMS Phone OTP option for a cleaner, free-forever login screen.",
-    "Cleaner public OAuth error messages (no internal config keys shown to users).",
+    "New centered 'Where should we begin?' home layout with floating pill composer and 'What can you do?' chip.",
+    "New ChatGPT-style 'Log in or sign up' popup modal with Continue with Google, GitHub, Facebook & X buttons.",
+    "Logged-out guest preview with top-right Log in / Sign up for free pills and clean sidebar promo card.",
 ]
 
 

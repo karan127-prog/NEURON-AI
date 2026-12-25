@@ -15,7 +15,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=36" />
+  <link rel="stylesheet" href="/static/styles.css?v=37" />
 </head>
 <body>
   <!-- Native-style App Launch Splash Screen -->
@@ -59,77 +59,56 @@
     </div>
   </div>
 
-  <!-- Login / Sign Up Overlay -->
-  <div id="auth-screen" class="auth-screen hidden">
+  <!-- Login / Sign Up Modal Popup (ChatGPT-style) -->
+  <div id="auth-screen" class="auth-screen hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
     <div class="auth-card">
-      <div class="auth-brand">
-        <div class="logo-mark" aria-hidden="true">
-          <svg viewBox="0 0 36 36" fill="none">
-            <circle cx="18" cy="18" r="15" stroke="url(#gradAuth)" stroke-width="2" />
-            <circle cx="18" cy="9" r="3" fill="#e5e5e5" />
-            <circle cx="10" cy="23" r="3" fill="#a3a3a3" />
-            <circle cx="26" cy="23" r="3" fill="#737373" />
-            <circle cx="18" cy="18" r="2.6" fill="#ffffff" />
-            <path d="M18 9L18 18M10 23L18 18M26 23L18 18" stroke="url(#gradAuth)" stroke-width="1.3" />
-            <defs>
-              <linearGradient id="gradAuth" x1="0" y1="0" x2="36" y2="36">
-                <stop offset="0%" stop-color="#e5e5e5" />
-                <stop offset="100%" stop-color="#737373" />
-              </linearGradient>
-            </defs>
-          </svg>
-        </div>
-        <div class="brand-name">NEURON <span>AI</span></div>
+      <button id="auth-close-btn" type="button" class="auth-close-btn" aria-label="Close">✕</button>
+
+      <h2 id="auth-title">Log in or sign up</h2>
+      <p id="auth-subtitle" class="auth-sub">You'll get smarter responses and can upload files, images, and more.</p>
+
+      <div id="oauth-section" class="oauth-section">
+        <button type="button" class="oauth-pill-btn" data-oauth="google">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M21.35 11.1h-9.18v2.73h5.51c-.24 1.28-.96 2.36-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.52 0-.62-.05-.9-.09-.86z"/><path d="M12.17 22c2.76 0 5.08-.91 6.77-2.48l-3.3-2.56c-.91.61-2.08.98-3.47.98-2.67 0-4.93-1.8-5.74-4.22H3.03v2.64A10.2 10.2 0 0 0 12.17 22z"/><path d="M6.43 13.72a6.12 6.12 0 0 1 0-3.9V7.18H3.03a10.2 10.2 0 0 0 0 9.18l3.4-2.64z"/><path d="M12.17 5.6c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.24 2.55 14.93 1.55 12.17 1.55A10.2 10.2 0 0 0 3.03 7.18l3.4 2.64c.81-2.42 3.07-4.22 5.74-4.22z"/></svg>
+          <span>Continue with Google</span>
+        </button>
+        <button type="button" class="oauth-pill-btn" data-oauth="github">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.23c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.35 1.12 2.92.86.09-.67.35-1.12.63-1.38-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.73 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.8-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.6.69.49A10.24 10.24 0 0 0 22 12.23C22 6.58 17.52 2 12 2z"/></svg>
+          <span>Continue with GitHub</span>
+        </button>
+        <button type="button" class="oauth-pill-btn" data-oauth="facebook">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M13.5 22v-8.2h2.76l.41-3.2H13.5V8.56c0-.93.26-1.56 1.59-1.56h1.7V4.14c-.3-.04-1.3-.14-2.47-.14-2.45 0-4.12 1.5-4.12 4.24v2.36H7.44v3.2h2.76V22h3.3z"/></svg>
+          <span>Continue with Facebook</span>
+        </button>
+        <button type="button" class="oauth-pill-btn" data-oauth="twitter">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
+          <span>Continue with X</span>
+        </button>
       </div>
 
-      <h2 id="auth-title">Welcome back</h2>
-      <p id="auth-subtitle" class="auth-sub">Sign in to continue to your personal AI workspace.</p>
+      <div class="oauth-divider"><span>OR</span></div>
 
-      <div id="auth-tabs" class="speed-toggle" style="margin-bottom:4px;">
-        <button type="button" class="speed-btn active" id="auth-tab-login">Login</button>
-        <button type="button" class="speed-btn" id="auth-tab-signup">Sign Up</button>
+      <div id="auth-tabs" class="auth-mode-switch">
+        <button type="button" class="auth-mode-btn active" id="auth-tab-login">Log in</button>
+        <button type="button" class="auth-mode-btn" id="auth-tab-signup">Sign up</button>
       </div>
 
       <form id="auth-form" class="auth-form">
         <div id="auth-name-group" class="form-group hidden">
-          <label for="auth-display-name">Your Name</label>
-          <input id="auth-display-name" type="text" class="input-text" placeholder="e.g. Karan Kumar" autocomplete="name" />
+          <input id="auth-display-name" type="text" class="auth-pill-input" placeholder="Your name" autocomplete="name" aria-label="Your name" />
         </div>
         <div class="form-group">
-          <label for="auth-username">Username</label>
-          <input id="auth-username" type="text" class="input-text" placeholder="e.g. karan" required autocomplete="username" />
+          <input id="auth-username" type="text" class="auth-pill-input" placeholder="Username" required autocomplete="username" aria-label="Username" />
         </div>
         <div class="form-group">
-          <label for="auth-password">Password</label>
-          <input id="auth-password" type="password" class="input-text" placeholder="Minimum 4 characters" required autocomplete="current-password" />
+          <input id="auth-password" type="password" class="auth-pill-input" placeholder="Password" required autocomplete="current-password" aria-label="Password" />
         </div>
         <div id="auth-error" class="settings-feedback err hidden"></div>
-        <button id="auth-submit-btn" type="submit" class="btn btn-primary full-width">Login</button>
+        <button id="auth-submit-btn" type="submit" class="auth-continue-btn">Continue</button>
       </form>
 
-      <div id="oauth-section" class="oauth-section">
-        <div class="oauth-divider"><span>or continue with</span></div>
-        <div class="oauth-buttons">
-          <button type="button" class="oauth-btn" data-oauth="google">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M21.35 11.1h-9.18v2.73h5.51c-.24 1.28-.96 2.36-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.52 0-.62-.05-.9-.09-.86z"/><path d="M12.17 22c2.76 0 5.08-.91 6.77-2.48l-3.3-2.56c-.91.61-2.08.98-3.47.98-2.67 0-4.93-1.8-5.74-4.22H3.03v2.64A10.2 10.2 0 0 0 12.17 22z"/><path d="M6.43 13.72a6.12 6.12 0 0 1 0-3.9V7.18H3.03a10.2 10.2 0 0 0 0 9.18l3.4-2.64z"/><path d="M12.17 5.6c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.24 2.55 14.93 1.55 12.17 1.55A10.2 10.2 0 0 0 3.03 7.18l3.4 2.64c.81-2.42 3.07-4.22 5.74-4.22z"/></svg>
-            <span>Google</span>
-          </button>
-          <button type="button" class="oauth-btn" data-oauth="github">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.23c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.35 1.12 2.92.86.09-.67.35-1.12.63-1.38-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.73 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.8-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.6.69.49A10.24 10.24 0 0 0 22 12.23C22 6.58 17.52 2 12 2z"/></svg>
-            <span>GitHub</span>
-          </button>
-          <button type="button" class="oauth-btn" data-oauth="facebook">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M13.5 22v-8.2h2.76l.41-3.2H13.5V8.56c0-.93.26-1.56 1.59-1.56h1.7V4.14c-.3-.04-1.3-.14-2.47-.14-2.45 0-4.12 1.5-4.12 4.24v2.36H7.44v3.2h2.76V22h3.3z"/></svg>
-            <span>Facebook</span>
-          </button>
-          <button type="button" class="oauth-btn" data-oauth="twitter">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
-            <span>X (Twitter)</span>
-          </button>
-        </div>
-      </div>
-      <p class="auth-sub" style="margin:6px 0 0;font-size:0.75rem;">
-        By continuing, you agree to our <a href="/privacy" style="color:var(--text);">Privacy Policy</a>.
+      <p class="auth-legal">
+        By continuing, you agree to our <a href="/privacy">Privacy Policy</a>.
       </p>
     </div>
   </div>
@@ -161,18 +140,18 @@
         <button id="mobile-drawer-close" class="icon-btn ghost-btn mobile-only" type="button" aria-label="Close menu" style="margin-left:auto;">✕</button>
       </div>
 
-      <button id="new-chat-btn" class="btn btn-primary full-width">
+      <button id="new-chat-btn" class="btn btn-primary full-width authed-only">
         <span>＋</span> New Chat
       </button>
 
-      <div class="mobile-drawer-tools mobile-only">
+      <div class="mobile-drawer-tools mobile-only authed-only">
         <button id="m-open-files-btn" type="button" class="drawer-tool-btn">Files</button>
         <button id="m-share-chat-btn" type="button" class="drawer-tool-btn">Share</button>
         <button id="m-export-pdf-btn" type="button" class="drawer-tool-btn">PDF</button>
         <button id="m-clear-chat-btn" type="button" class="drawer-tool-btn">Clear</button>
       </div>
 
-      <div class="sidebar-history">
+      <div class="sidebar-history authed-only">
         <div class="section-head">
           <span class="section-label">Chats</span>
           <span id="chats-count" class="section-count">0</span>
@@ -190,7 +169,19 @@
         </div>
       </div>
 
-      <div class="user-card" id="user-card">
+      <div class="sidebar-guest-nav guest-only hidden">
+        <button id="guest-new-chat-btn" type="button" class="sidebar-nav-item"><span>＋</span> New chat</button>
+        <button id="guest-images-btn" type="button" class="sidebar-nav-item"><span>◻</span> Images</button>
+        <button id="guest-settings-btn" type="button" class="sidebar-nav-item"><span>⚙</span> Settings</button>
+      </div>
+
+      <div class="sidebar-guest-promo guest-only hidden">
+        <strong>Get responses tailored to you</strong>
+        <p>Log in to get answers based on saved chats, plus create images and upload files.</p>
+        <button id="sidebar-login-btn" type="button" class="pill-btn pill-dark full-width">Log in</button>
+      </div>
+
+      <div class="user-card authed-only" id="user-card">
         <span id="user-avatar" class="user-avatar">K</span>
         <div class="user-meta">
           <div id="user-display-name" class="user-name">User</div>
@@ -199,7 +190,7 @@
         <button id="logout-btn" class="icon-btn ghost-btn" title="Log out">⎋</button>
       </div>
 
-      <div class="sidebar-footer">
+      <div class="sidebar-footer authed-only">
         <button id="settings-btn" class="btn btn-secondary" style="flex:1;" title="All settings, files, memory & API keys">
           ⚙ Settings
         </button>
@@ -208,21 +199,23 @@
     </aside>
 
     <!-- Ultra-Clean Main Chat Area -->
-    <main class="main-panel">
+    <main id="main-panel" class="main-panel home-empty">
       <header class="topbar">
         <div class="topbar-left">
           <button id="mobile-menu-btn" class="icon-btn ghost-btn mobile-only" type="button" aria-label="Open menu">☰</button>
-          <span id="active-brain-pill" class="status-pill">NEURON AI</span>
+          <span id="active-brain-pill" class="status-pill authed-only">NEURON AI</span>
           <span id="attached-count-pill" class="status-pill muted hidden">0 files</span>
         </div>
         <div class="topbar-right">
-          <button id="lock-chat-btn" class="text-btn hidden" type="button" title="Lock this private chat">🔒 Lock</button>
-          <button id="share-chat-btn" class="text-btn desktop-only" type="button" title="Create read-only share link">Share</button>
-          <button id="export-md-btn" class="text-btn desktop-only" title="Export chat as Markdown">Export MD</button>
-          <button id="export-pdf-btn" class="text-btn desktop-only" title="Export chat as PDF">Export PDF</button>
-          <button id="open-files-btn" class="text-btn desktop-only">Files</button>
-          <button id="clear-chat-btn" class="text-btn danger-hover desktop-only">Clear</button>
-          <button id="mobile-new-chat-btn" class="icon-btn ghost-btn mobile-only" type="button" aria-label="New chat">＋</button>
+          <button id="topbar-login-btn" class="pill-btn pill-white guest-only hidden" type="button">Log in</button>
+          <button id="topbar-signup-btn" class="pill-btn pill-outline guest-only hidden" type="button">Sign up for free</button>
+          <button id="lock-chat-btn" class="text-btn authed-only hidden" type="button" title="Lock this private chat">🔒 Lock</button>
+          <button id="share-chat-btn" class="text-btn desktop-only authed-only" type="button" title="Create read-only share link">Share</button>
+          <button id="export-md-btn" class="text-btn desktop-only authed-only" title="Export chat as Markdown">Export MD</button>
+          <button id="export-pdf-btn" class="text-btn desktop-only authed-only" title="Export chat as PDF">Export PDF</button>
+          <button id="open-files-btn" class="text-btn desktop-only authed-only">Files</button>
+          <button id="clear-chat-btn" class="text-btn danger-hover desktop-only authed-only">Clear</button>
+          <button id="mobile-new-chat-btn" class="icon-btn ghost-btn mobile-only authed-only" type="button" aria-label="New chat">＋</button>
         </div>
       </header>
 
@@ -243,42 +236,7 @@
 
       <div id="chat-scroll" class="chat-scroll">
         <div id="welcome-view" class="welcome-view">
-          <div class="welcome-logo">
-            <svg viewBox="0 0 36 36" fill="none">
-              <circle cx="18" cy="18" r="15" stroke="url(#grad2)" stroke-width="1.8" />
-              <circle cx="18" cy="9" r="2.8" fill="#e5e5e5" />
-              <circle cx="10" cy="23" r="2.8" fill="#a3a3a3" />
-              <circle cx="26" cy="23" r="2.8" fill="#737373" />
-              <circle cx="18" cy="18" r="2.4" fill="#ffffff" />
-              <path d="M18 9L18 18M10 23L18 18M26 23L18 18" stroke="url(#grad2)" stroke-width="1.3" stroke-opacity="0.85" />
-              <defs>
-                <linearGradient id="grad2" x1="0" y1="0" x2="36" y2="36">
-                  <stop offset="0%" stop-color="#e5e5e5" />
-                  <stop offset="100%" stop-color="#737373" />
-                </linearGradient>
-              </defs>
-            </svg>
-          </div>
-          <h1>Hey, ready when you are ✨</h1>
-          <p class="welcome-sub">Ask anything, talk by voice, drop any file, or ask me to create images, PDFs, Excel sheets, PPTs &amp; Word docs.</p>
-          <div class="mobile-starters mobile-only">
-            <button type="button" class="starter-card" data-prompt="Explain quantum computing in simple words">
-              <strong>Ask Anything</strong>
-              <span>Quick, clear answers</span>
-            </button>
-            <button type="button" class="starter-card" data-prompt="Create an image of a minimal monochrome city at night">
-              <strong>Create Image</strong>
-              <span>Generate visuals</span>
-            </button>
-            <button type="button" class="starter-card" data-prompt="Write a clean Python function to sort a list of dicts">
-              <strong>Write Code</strong>
-              <span>Debug &amp; build</span>
-            </button>
-            <button type="button" class="starter-card" id="mobile-voice-starter">
-              <strong>Voice Call</strong>
-              <span>Talk hands-free</span>
-            </button>
-          </div>
+          <h1>Where should we begin?</h1>
         </div>
 
         <div id="messages-list" class="messages-list hidden"></div>
@@ -304,20 +262,29 @@
 
         <div class="composer-box">
           <input id="file-input" type="file" multiple hidden accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.pdf,.docx,.xlsx,.xlsm,.csv,.tsv,.txt,.md,.json,.log,.py,.js,.ts,.jsx,.tsx,.html,.css,.xml,.yaml,.yml,.ini,.cfg,.sql,.sh" />
-          <button id="attach-btn" class="icon-btn ghost-btn" title="Attach file (or Ctrl+V screenshot)">📎</button>
+          <button id="attach-btn" class="icon-btn ghost-btn" title="Attach file (or Ctrl+V screenshot)">＋</button>
           <button id="create-menu-btn" class="icon-btn ghost-btn" title="Create Image / Chart / PDF / Excel / PPT / Word">✨</button>
-          <button id="mic-btn" class="icon-btn ghost-btn" title="Voice input">🎤</button>
-          <button id="voice-call-btn" class="icon-btn ghost-btn" title="Live Voice Call Mode (hands-free)">📞</button>
           <textarea
             id="chat-input"
             rows="1"
-            placeholder="Message NEURON AI..."
+            placeholder="Ask NEURON AI"
           ></textarea>
+          <button id="mic-btn" class="icon-btn ghost-btn" title="Voice input">🎤</button>
+          <button id="voice-call-btn" class="icon-btn ghost-btn voice-wave-btn" title="Live Voice Call Mode (hands-free)">
+            <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true"><rect x="4" y="9" width="2.2" height="6" rx="1.1"/><rect x="8.3" y="5" width="2.2" height="14" rx="1.1"/><rect x="12.6" y="7" width="2.2" height="10" rx="1.1"/><rect x="16.9" y="10" width="2.2" height="4" rx="1.1"/></svg>
+          </button>
           <button id="stop-btn" class="stop-btn hidden" title="Stop generating">⏹</button>
           <button id="send-btn" class="send-btn" title="Send">
             <span>➤</span>
           </button>
         </div>
+
+        <div id="home-quick-chip" class="home-quick-chip">
+          <button id="what-can-you-do-btn" type="button" class="pill-btn pill-outline">What can you do?</button>
+        </div>
+      </div>
+      <div id="guest-footer" class="guest-footer guest-only hidden">
+        NEURON AI can make mistakes. By continuing, you agree to our <a href="/privacy">Privacy Policy</a>.
       </div>
     </main>
   </div>
@@ -795,6 +762,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=36"></script>
+  <script src="/static/app.js?v=37"></script>
 </body>
 </html>
