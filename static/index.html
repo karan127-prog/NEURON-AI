@@ -15,7 +15,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=25" />
+  <link rel="stylesheet" href="/static/styles.css?v=26" />
 </head>
 <body>
   <!-- Native-style App Launch Splash Screen -->
@@ -103,6 +103,9 @@
         <div id="auth-error" class="settings-feedback err hidden"></div>
         <button id="auth-submit-btn" type="submit" class="btn btn-primary full-width">Login</button>
       </form>
+      <p class="auth-sub" style="margin:6px 0 0;font-size:0.75rem;">
+        By continuing, you agree to our <a href="/privacy" target="_blank" rel="noreferrer" style="color:var(--text);">Privacy Policy</a>.
+      </p>
     </div>
   </div>
 
@@ -391,6 +394,25 @@
               <button id="check-update-btn" type="button" class="btn btn-secondary btn-sm">Check Updates</button>
             </div>
           </div>
+
+          <div class="form-group byok-card">
+            <label for="user-gemini-key-input">Your Personal Gemini API Key <span id="user-key-preview" class="key-preview"></span></label>
+            <div class="model-row">
+              <input id="user-gemini-key-input" type="password" class="input-text" placeholder="Optional: AQ.… (avoid shared rate limits)" autocomplete="off" />
+              <button id="user-key-save-btn" type="button" class="btn btn-primary btn-sm">Save</button>
+              <button id="user-key-clear-btn" type="button" class="btn btn-secondary btn-sm hidden">Clear</button>
+            </div>
+            <div class="field-help">Stored encrypted just for your account. Uses your own free quota from Google AI Studio!</div>
+            <div id="user-key-feedback" class="settings-feedback hidden"></div>
+          </div>
+
+          <div class="chat-lock-row">
+            <div>
+              <strong>Account &amp; Privacy</strong>
+              <div class="field-help"><a href="/privacy" target="_blank" rel="noreferrer" style="color:var(--text);">Privacy Policy</a> · Permanently delete your account &amp; data.</div>
+            </div>
+            <button id="delete-account-open-btn" type="button" class="btn btn-danger btn-sm">Delete Account</button>
+          </div>
         </div>
 
         <!-- Tab 2: Knowledge Files -->
@@ -606,6 +628,29 @@
     </div>
   </div>
 
+  <!-- Delete My Account Confirmation Modal -->
+  <div id="delete-account-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="del-acc-title">
+    <div class="modal-backdrop" data-close="delete-account-modal"></div>
+    <div class="modal-card modal-pin">
+      <div class="modal-head">
+        <h2 id="del-acc-title">Delete My Account</h2>
+        <button class="icon-btn ghost-btn" data-close="delete-account-modal">✕</button>
+      </div>
+      <form id="delete-account-form" class="modal-body">
+        <p class="modal-note">This will permanently delete your account, all chats (including locked chats), memories, reminders, and files. This cannot be undone.</p>
+        <div class="form-group">
+          <label for="delete-account-password">Confirm with your password</label>
+          <input id="delete-account-password" type="password" class="input-text" placeholder="Enter your password" required autocomplete="current-password" />
+        </div>
+        <div id="delete-account-error" class="settings-feedback err hidden"></div>
+        <div class="pane-foot" style="gap:8px;">
+          <button type="button" class="btn btn-secondary btn-sm" data-close="delete-account-modal">Cancel</button>
+          <button id="delete-account-submit-btn" type="submit" class="btn btn-danger btn-sm">Delete Forever</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Preview Modal -->
   <div id="preview-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" data-close="preview-modal"></div>
@@ -618,6 +663,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=25"></script>
+  <script src="/static/app.js?v=26"></script>
 </body>
 </html>

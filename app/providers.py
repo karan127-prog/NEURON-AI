@@ -613,8 +613,11 @@ def stream_reply(
     personality: str = "friendly",
     custom_mode: str = "general",
     memory_text: str = "",
+    api_key_override: str = "",
 ) -> Generator[Dict[str, Any], None, None]:
     s = get_settings()
+    if provider == "gemini" and api_key_override and api_key_override.strip():
+        s = {**s, "GEMINI_API_KEY": api_key_override.strip()}
     file_names = [f["original_name"] for f in attached_files]
     user_prompt = _build_user_prompt(message, doc_context, file_names, web_context=web_context)
 
@@ -676,8 +679,11 @@ def generate_reply(
     personality: str = "friendly",
     custom_mode: str = "general",
     memory_text: str = "",
+    api_key_override: str = "",
 ) -> Dict[str, Any]:
     s = get_settings()
+    if provider == "gemini" and api_key_override and api_key_override.strip():
+        s = {**s, "GEMINI_API_KEY": api_key_override.strip()}
     file_names = [f["original_name"] for f in attached_files]
     user_prompt = _build_user_prompt(message, doc_context, file_names, web_context=web_context)
 

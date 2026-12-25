@@ -941,6 +941,13 @@ html, body {
   font-size: 0.84rem;
 }
 
+.byok-card {
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+}
+
 .pin-input {
   letter-spacing: 0.22em;
   font-family: var(--font-mono);

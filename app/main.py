@@ -18,6 +18,7 @@ from app.auth import (
     SESSION_TTL_SECONDS,
     admin_delete_user,
     admin_update_user,
+    delete_own_account,
     get_session_user,
     has_any_users,
     has_chat_lock_pin,
@@ -31,7 +32,7 @@ from app.auth import (
     verify_chat_lock_pin,
 )
 from app.charts import build_chart_spec_prompt, create_chart_png
-from app.config import DATA_DIR, STATIC_DIR, UPLOADS_DIR, get_public_status, get_settings, update_settings
+from app.config import DATA_DIR, STATIC_DIR, UPLOADS_DIR, get_public_status, get_settings, mask_secret, update_settings
 from app.db import (
     db_add_memory,
     db_add_reminder,
@@ -47,6 +48,7 @@ from app.db import (
     db_get_memories,
     db_get_usage_today,
     db_get_user_daily_limit,
+    db_get_user_gemini_key,
     db_insert_file,
     db_is_chat_locked,
     db_is_signup_open,
@@ -59,9 +61,11 @@ from app.db import (
     db_set_chat_locked,
     db_set_creator,
     db_set_signup_open,
+    db_set_user_gemini_key,
     db_update_reminder,
     db_upsert_chat,
     get_db_stats_and_logs,
+    is_postgres,
     log_event,
 )
 from app.smart_helpers import detect_chart_intent, extract_auto_memory, extract_reminder_intent
@@ -242,6 +246,7 @@ def _run_generation(
             web_search=False,
             language="en",
             personality="concise",
+            api_key_override=db_get_user_gemini_key(owner) if owner else "",
         )
         spec = extract_json_object(res["reply"])
         title = str(spec.get("title") or "Chart").strip()
@@ -420,6 +425,14 @@ class ChatUnlockRequest(BaseModel):
     pin: str = Field(..., min_length=1, max_length=32)
 
 
+class DeleteAccountRequest(BaseModel):
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class UserApiKeyRequest(BaseModel):
+    gemini_api_key: str = Field(..., max_length=256)
+
+
 # Ephemeral in-memory unlock tokens (auto-cleared on server restart)
 _UNLOCK_TOKENS: Dict[str, tuple[str, str, float]] = {}
 _UNLOCK_TTL_SECONDS = 30 * 60
@@ -478,18 +491,23 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-APP_VERSION = "2.1.0"
-APP_UPDATE_NOTES = "Native app experience, mobile bottom-sheet UI, Private Chat Lock & auto-updates."
+APP_VERSION = "2.2.0"
+APP_UPDATE_NOTES = "Added Privacy Policy page, Delete Account, PostgreSQL support & personal Gemini API key (BYOK)."
 
 
 @app.get("/api/health")
 def api_health() -> Dict[str, str]:
-    return {"status": "ok", "app": "NEURON AI", "version": APP_VERSION}
+    return {"status": "ok", "app": "NEURON AI", "version": APP_VERSION, "db": "postgresql" if is_postgres() else "sqlite"}
 
 
 @app.get("/api/version")
 def api_version() -> Dict[str, str]:
     return {"version": APP_VERSION, "notes": APP_UPDATE_NOTES, "app": "NEURON AI"}
+
+
+@app.get("/privacy")
+def serve_privacy() -> FileResponse:
+    return FileResponse(STATIC_DIR / "privacy.html")
 
 
 @app.get("/")
@@ -537,6 +555,51 @@ def api_auth_logout(request: Request, response: Response) -> Dict[str, Any]:
     return {"ok": True}
 
 
+@app.post("/api/auth/delete-account")
+def api_auth_delete_account(
+    payload: DeleteAccountRequest,
+    response: Response,
+    user: Dict[str, Any] = Depends(require_user),
+) -> Dict[str, Any]:
+    try:
+        paths = delete_own_account(user["username"], payload.password)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    for p_str in paths:
+        try:
+            Path(p_str).unlink(missing_ok=True)
+        except Exception:
+            pass
+    to_drop = [k for k, (u, _, _) in _UNLOCK_TOKENS.items() if u == user["username"]]
+    for k in to_drop:
+        _UNLOCK_TOKENS.pop(k, None)
+    response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return {"ok": True, "deleted": user["username"]}
+
+
+@app.get("/api/user/api-key")
+def api_get_user_api_key(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    key = db_get_user_gemini_key(user["username"])
+    return {"configured": bool(key), "preview": mask_secret(key)}
+
+
+@app.post("/api/user/api-key")
+def api_set_user_api_key(
+    payload: UserApiKeyRequest,
+    user: Dict[str, Any] = Depends(require_user),
+) -> Dict[str, Any]:
+    raw = (payload.gemini_api_key or "").strip()
+    if raw == "__CLEAR__":
+        db_set_user_gemini_key(user["username"], "")
+        log_event(user["username"], "user_api_key_cleared", "removed personal Gemini key")
+        return {"ok": True, "configured": False, "preview": ""}
+    if len(raw) < 12:
+        raise HTTPException(status_code=400, detail="Please enter a valid Gemini API key.")
+    db_set_user_gemini_key(user["username"], raw)
+    log_event(user["username"], "user_api_key_set", "saved encrypted personal Gemini key")
+    return {"ok": True, "configured": True, "preview": mask_secret(raw)}
+
+
 @app.get("/api/admin/users")
 def api_admin_list_users(admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
     return {"users": list_all_users()}
@@ -573,10 +636,12 @@ def api_admin_create_user(
 @app.get("/api/admin/db-backup")
 def api_admin_db_backup(admin: Dict[str, Any] = Depends(require_admin)) -> FileResponse:
     ts = time.strftime("%Y%m%d_%H%M%S", time.localtime())
-    backup_path = DATA_DIR / f"neuron_backup_{ts}.db"
+    ext = "json" if is_postgres() else "db"
+    backup_path = DATA_DIR / f"neuron_backup_{ts}.{ext}"
     db_create_backup_file(backup_path)
     log_event(admin["username"], "db_backup", backup_path.name)
-    return FileResponse(backup_path, media_type="application/octet-stream", filename=backup_path.name)
+    media = "application/json" if is_postgres() else "application/octet-stream"
+    return FileResponse(backup_path, media_type=media, filename=backup_path.name)
 
 
 @app.get("/api/reminders")
@@ -991,6 +1056,7 @@ def api_chat(payload: ChatRequest, user: Dict[str, Any] = Depends(require_user))
             personality=vibe,
             custom_mode=cmode,
             memory_text=mem_text,
+            api_key_override=db_get_user_gemini_key(user["username"]),
         )
     except ProviderError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -1200,6 +1266,7 @@ def api_chat_stream(payload: ChatRequest, user: Dict[str, Any] = Depends(require
                 personality=vibe,
                 custom_mode=cmode,
                 memory_text=mem_text,
+                api_key_override=db_get_user_gemini_key(user["username"]),
             ):
                 if ev.get("model"):
                     used_model = ev["model"]

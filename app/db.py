@@ -4,6 +4,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -18,6 +19,92 @@ DB_PATH = DATA_DIR / "neuron.db"
 KEY_PATH = DATA_DIR / ".db_key"
 _DB_LOCK = threading.RLock()
 _FERNET_CACHE: Optional[Fernet] = None
+
+
+def _get_database_url() -> str:
+    raw = os.getenv("DATABASE_URL", "").strip()
+    if raw.startswith("postgres://"):
+        raw = "postgresql://" + raw[len("postgres://"):]
+    return raw
+
+
+def is_postgres() -> bool:
+    return _get_database_url().startswith("postgresql://")
+
+
+class _DualRow(dict):
+    """Row supporting both column-name (row['col']) and positional (row[0]) lookup."""
+    def __init__(self, data: Dict[str, Any]):
+        super().__init__(data)
+        self._vals = list(data.values())
+
+    def __getitem__(self, key: Any) -> Any:
+        if isinstance(key, int):
+            return self._vals[key]
+        return super().__getitem__(key)
+
+
+def _translate_sql_for_pg(sql: str) -> str:
+    """Translate our simple SQLite SQL subset cleanly into PostgreSQL SQL."""
+    s = sql
+    # Schema types
+    s = re.sub(r"\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b", "BIGSERIAL PRIMARY KEY", s, flags=re.IGNORECASE)
+    # Handle INSERT OR IGNORE -> INSERT ... ON CONFLICT DO NOTHING
+    insert_or_ignore = bool(re.search(r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\b", s, flags=re.IGNORECASE))
+    if insert_or_ignore:
+        s = re.sub(r"^\s*INSERT\s+OR\s+IGNORE\s+INTO\b", "INSERT INTO", s, flags=re.IGNORECASE)
+        s = s.rstrip().rstrip(";") + " ON CONFLICT DO NOTHING"
+    # Replace ? placeholders outside single-quoted string literals
+    out: List[str] = []
+    in_sq = False
+    for ch in s:
+        if ch == "'":
+            in_sq = not in_sq
+            out.append(ch)
+        elif ch == "?" and not in_sq:
+            out.append("%s")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+class _PgCursorWrapper:
+    def __init__(self, cur: Any):
+        self._cur = cur
+        self.rowcount = cur.rowcount
+
+    def fetchone(self) -> Optional[_DualRow]:
+        row = self._cur.fetchone()
+        if row is None:
+            return None
+        return _DualRow(row)
+
+    def fetchall(self) -> List[_DualRow]:
+        rows = self._cur.fetchall() or []
+        return [_DualRow(r) for r in rows]
+
+
+class _PgConnWrapper:
+    def __init__(self, raw_conn: Any):
+        self._conn = raw_conn
+
+    def execute(self, sql: str, params: tuple = ()) -> _PgCursorWrapper:
+        pg_sql = _translate_sql_for_pg(sql)
+        cur = self._conn.execute(pg_sql, params or None)
+        return _PgCursorWrapper(cur)
+
+    def executescript(self, script: str) -> None:
+        for stmt in script.split(";"):
+            clean = stmt.strip()
+            if not clean:
+                continue
+            self._conn.execute(_translate_sql_for_pg(clean))
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def close(self) -> None:
+        self._conn.close()
 
 
 def _get_fernet() -> Fernet:
@@ -68,7 +155,12 @@ def hash_session_token(raw_token: str) -> str:
     return hashlib.sha256((raw_token or "").encode("utf-8")).hexdigest()
 
 
-def get_conn() -> sqlite3.Connection:
+def get_conn() -> Any:
+    if is_postgres():
+        import psycopg
+        from psycopg.rows import dict_row
+        raw = psycopg.connect(_get_database_url(), row_factory=dict_row, connect_timeout=10)
+        return _PgConnWrapper(raw)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(DB_PATH), timeout=15.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
@@ -202,19 +294,29 @@ def init_db() -> None:
                 CREATE INDEX IF NOT EXISTS idx_reminders_owner ON reminders(owner, done, due_at ASC);
                 """
             )
-            # Safe additive schema upgrades for existing neuron.db files
+            # Safe additive schema upgrades for existing neuron.db / Postgres DBs
             _ensure_column(conn, "users", "daily_limit", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column(conn, "users", "chat_lock_hash", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "users", "chat_lock_salt", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, "users", "gemini_api_key_enc", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "chats", "pinned", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column(conn, "chats", "locked", "INTEGER NOT NULL DEFAULT 0")
             conn.commit()
-            _migrate_legacy_json(conn)
+            if not is_postgres():
+                _migrate_legacy_json(conn)
         finally:
             conn.close()
 
 
-def _ensure_column(conn: sqlite3.Connection, table: str, column: str, col_def: str) -> None:
+def _ensure_column(conn: Any, table: str, column: str, col_def: str) -> None:
+    if is_postgres():
+        row = conn.execute(
+            "SELECT 1 FROM information_schema.columns WHERE table_schema='public' AND table_name=? AND column_name=?",
+            (table, column),
+        ).fetchone()
+        if not row:
+            conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
+        return
     existing = {r["name"] for r in conn.execute(f"PRAGMA table_info({table})").fetchall()}
     if column not in existing:
         conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {col_def}")
@@ -402,11 +504,12 @@ def get_db_stats_and_logs(log_limit: int = 30) -> Dict[str, Any]:
             conn.close()
 
     return {
-        "db_file": DB_PATH.name,
+        "db_file": "PostgreSQL (DATABASE_URL)" if is_postgres() else DB_PATH.name,
+        "engine": "postgresql" if is_postgres() else "sqlite",
         "encrypted": True,
         "encryption_algo": "Fernet (AES-128-CBC + HMAC-SHA256)",
         "password_hash": "PBKDF2-HMAC-SHA256 (210k rounds)",
-        "size_bytes": DB_PATH.stat().st_size if DB_PATH.exists() else 0,
+        "size_bytes": 0 if is_postgres() else (DB_PATH.stat().st_size if DB_PATH.exists() else 0),
         "signup_open": db_is_signup_open(),
         "counts": counts,
         "recent_logs": logs,
@@ -449,8 +552,20 @@ def db_set_signup_open(is_open: bool) -> bool:
 
 
 def db_create_backup_file(out_path: Path) -> Path:
-    """Create a consistent SQLite snapshot using the online backup API (safe in WAL mode)."""
+    """Create a consistent snapshot (SQLite online backup or JSON export on PostgreSQL)."""
     with _DB_LOCK:
+        if is_postgres():
+            conn = get_conn()
+            try:
+                tables = ("users", "chats", "messages", "memories", "files", "generated_files", "reminders", "app_meta", "audit_logs")
+                dump: Dict[str, Any] = {"engine": "postgresql", "exported_at": int(time.time()), "tables": {}}
+                for tbl in tables:
+                    rows = conn.execute(f"SELECT * FROM {tbl}").fetchall()
+                    dump["tables"][tbl] = [dict(r) for r in rows]
+                out_path.write_text(json.dumps(dump, ensure_ascii=False, indent=2), encoding="utf-8")
+            finally:
+                conn.close()
+            return out_path
         src = get_conn()
         dst = sqlite3.connect(str(out_path))
         try:
@@ -537,12 +652,20 @@ def db_add_reminder(owner: str, text: str, due_at: int) -> Dict[str, Any]:
     with _DB_LOCK:
         conn = get_conn()
         try:
-            cur = conn.execute(
-                "INSERT INTO reminders (owner, text_enc, due_at, done, created_at) VALUES (?, ?, ?, 0, ?)",
-                (owner, encrypt_text(clean), int(due_at), now),
-            )
+            if is_postgres():
+                row = conn.execute(
+                    "INSERT INTO reminders (owner, text_enc, due_at, done, created_at) VALUES (?, ?, ?, 0, ?) RETURNING id",
+                    (owner, encrypt_text(clean), int(due_at), now),
+                ).fetchone()
+                new_id = int(row["id"]) if row else 0
+            else:
+                cur = conn.execute(
+                    "INSERT INTO reminders (owner, text_enc, due_at, done, created_at) VALUES (?, ?, ?, 0, ?)",
+                    (owner, encrypt_text(clean), int(due_at), now),
+                )
+                new_id = int(cur.lastrowid)
             conn.commit()
-            return {"id": cur.lastrowid, "text": clean, "due_at": int(due_at), "done": False, "created_at": now}
+            return {"id": new_id, "text": clean, "due_at": int(due_at), "done": False, "created_at": now}
         finally:
             conn.close()
 
@@ -676,6 +799,33 @@ def db_set_chat_lock_credentials(username: str, lock_hash: str, lock_salt: str) 
                 "UPDATE users SET chat_lock_hash=?, chat_lock_salt=? WHERE username=?",
                 (lock_hash, lock_salt, username),
             )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Per-User Personal Gemini API Key (BYOK — Encrypted at rest)
+# ---------------------------------------------------------------------------
+def db_get_user_gemini_key(username: str) -> str:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            row = conn.execute("SELECT gemini_api_key_enc FROM users WHERE username=?", (username,)).fetchone()
+            if not row:
+                return ""
+            return decrypt_text(str(row["gemini_api_key_enc"] or ""), "").strip()
+        finally:
+            conn.close()
+
+
+def db_set_user_gemini_key(username: str, api_key: str) -> None:
+    clean = (api_key or "").strip()
+    enc = encrypt_text(clean) if clean else ""
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            conn.execute("UPDATE users SET gemini_api_key_enc=? WHERE username=?", (enc, username))
             conn.commit()
         finally:
             conn.close()

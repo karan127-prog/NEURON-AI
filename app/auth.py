@@ -261,6 +261,43 @@ def admin_delete_user(actor_username: str, target_username: str) -> None:
     log_event(actor_username, "admin_delete_user", f"target={uname}")
 
 
+def delete_own_account(username: str, password: str) -> List[str]:
+    """Verify password and permanently delete the user's account and database records.
+    Returns stored_path values of files/generated_files to unlink from disk.
+    """
+    uname = (username or "").strip().lower()
+    conn = get_conn()
+    paths_to_remove: List[str] = []
+    try:
+        row = conn.execute("SELECT * FROM users WHERE username=?", (uname,)).fetchone()
+        if not row:
+            raise ValueError("Account not found.")
+        if not _verify_password(password or "", row["password_hash"], row["salt"]):
+            raise ValueError("Incorrect password.")
+        if row["role"] == "admin":
+            admin_cnt = conn.execute("SELECT COUNT(*) FROM users WHERE role='admin'").fetchone()[0]
+            total_cnt = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            if admin_cnt <= 1 and total_cnt > 1:
+                raise ValueError("You are the only Admin. Promote another user to Admin before deleting your account.")
+
+        for fr in conn.execute("SELECT stored_path FROM files WHERE owner=?", (uname,)).fetchall():
+            if fr["stored_path"]:
+                paths_to_remove.append(str(fr["stored_path"]))
+        for gr in conn.execute("SELECT stored_path FROM generated_files WHERE owner=?", (uname,)).fetchall():
+            if gr["stored_path"]:
+                paths_to_remove.append(str(gr["stored_path"]))
+
+        conn.execute("DELETE FROM files WHERE owner=?", (uname,))
+        conn.execute("DELETE FROM generated_files WHERE owner=?", (uname,))
+        conn.execute("DELETE FROM users WHERE username=?", (uname,))
+        conn.commit()
+    finally:
+        conn.close()
+
+    log_event(uname, "self_delete_account", "user permanently deleted own account")
+    return paths_to_remove
+
+
 def require_user(request: Request) -> Dict[str, Any]:
     token = request.cookies.get(SESSION_COOKIE_NAME)
     user = get_session_user(token)

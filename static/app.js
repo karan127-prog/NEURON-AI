@@ -115,6 +115,17 @@
     appUpdateStatus: document.getElementById("app-update-status"),
     installAppBtn: document.getElementById("install-app-btn"),
     checkUpdateBtn: document.getElementById("check-update-btn"),
+    userGeminiKeyInput: document.getElementById("user-gemini-key-input"),
+    userKeyPreview: document.getElementById("user-key-preview"),
+    userKeySaveBtn: document.getElementById("user-key-save-btn"),
+    userKeyClearBtn: document.getElementById("user-key-clear-btn"),
+    userKeyFeedback: document.getElementById("user-key-feedback"),
+    deleteAccountOpenBtn: document.getElementById("delete-account-open-btn"),
+    deleteAccountModal: document.getElementById("delete-account-modal"),
+    deleteAccountForm: document.getElementById("delete-account-form"),
+    deleteAccountPassword: document.getElementById("delete-account-password"),
+    deleteAccountError: document.getElementById("delete-account-error"),
+    deleteAccountSubmitBtn: document.getElementById("delete-account-submit-btn"),
     reminderToast: document.getElementById("reminder-toast"),
     reminderToastText: document.getElementById("reminder-toast-text"),
     reminderToastClose: document.getElementById("reminder-toast-close"),
@@ -1822,6 +1833,8 @@
   function openSettings(tabId = "tab-prefs") {
     closeMobileDrawer();
     els.settingsFeedback.classList.add("hidden");
+    els.userKeyFeedback?.classList.add("hidden");
+    loadUserApiKeyStatus();
     els.memFeedback.classList.add("hidden");
     els.cfgGeminiKey.value = "";
     els.cfgTavilyKey.value = "";
@@ -2413,6 +2426,107 @@
   }
 
   els.checkUpdateBtn?.addEventListener("click", () => checkForAppUpdate(true));
+
+  // ---------------------------------------------------------------------------
+  // Personal Gemini API Key (BYOK) & Delete My Account (Play Store Policy)
+  // ---------------------------------------------------------------------------
+  async function loadUserApiKeyStatus() {
+    if (!state.user || !els.userKeyPreview) return;
+    try {
+      const res = await fetch("/api/user/api-key");
+      if (!res.ok) return;
+      const data = await res.json();
+      els.userKeyPreview.textContent = data.configured ? `(${data.preview})` : "";
+      els.userKeyClearBtn?.classList.toggle("hidden", !data.configured);
+    } catch {}
+  }
+
+  els.userKeySaveBtn?.addEventListener("click", async () => {
+    const val = (els.userGeminiKeyInput?.value || "").trim();
+    if (!val) return;
+    els.userKeyFeedback.classList.add("hidden");
+    els.userKeySaveBtn.disabled = true;
+    try {
+      const res = await fetch("/api/user/api-key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gemini_api_key: val }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Could not save API key.");
+      els.userGeminiKeyInput.value = "";
+      els.userKeyPreview.textContent = `(${data.preview})`;
+      els.userKeyClearBtn?.classList.remove("hidden");
+      els.userKeyFeedback.textContent = "Saved! Your chats now use your personal Gemini key.";
+      els.userKeyFeedback.className = "settings-feedback ok";
+    } catch (err) {
+      els.userKeyFeedback.textContent = err.message;
+      els.userKeyFeedback.className = "settings-feedback err";
+    } finally {
+      els.userKeySaveBtn.disabled = false;
+    }
+  });
+
+  els.userKeyClearBtn?.addEventListener("click", async () => {
+    els.userKeyClearBtn.disabled = true;
+    try {
+      const res = await fetch("/api/user/api-key", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gemini_api_key: "__CLEAR__" }),
+      });
+      if (res.ok) {
+        els.userKeyPreview.textContent = "";
+        els.userKeyClearBtn.classList.add("hidden");
+        els.userKeyFeedback.textContent = "Removed. Using default server key now.";
+        els.userKeyFeedback.className = "settings-feedback ok";
+      }
+    } finally {
+      els.userKeyClearBtn.disabled = false;
+    }
+  });
+
+  els.deleteAccountOpenBtn?.addEventListener("click", () => {
+    els.settingsModal.classList.add("hidden");
+    els.deleteAccountPassword.value = "";
+    els.deleteAccountError.classList.add("hidden");
+    els.deleteAccountModal.classList.remove("hidden");
+    setTimeout(() => els.deleteAccountPassword.focus(), 40);
+  });
+
+  els.deleteAccountForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const password = els.deleteAccountPassword.value;
+    if (!password) return;
+    els.deleteAccountError.classList.add("hidden");
+    els.deleteAccountSubmitBtn.disabled = true;
+    try {
+      const res = await fetch("/api/auth/delete-account", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ password }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Could not delete account.");
+      localStorage.removeItem(chatsKey());
+      localStorage.removeItem(activeChatKey());
+      state.user = null;
+      state.messages = [];
+      state.chats = [];
+      state.unlockedTokens = {};
+      state.pinSet = false;
+      state.files = [];
+      state.selectedFileIds.clear();
+      els.deleteAccountModal.classList.add("hidden");
+      setAuthMode("login");
+      els.authScreen.classList.remove("hidden");
+    } catch (err) {
+      els.deleteAccountError.textContent = err.message;
+      els.deleteAccountError.classList.remove("hidden");
+    } finally {
+      els.deleteAccountSubmitBtn.disabled = false;
+    }
+  });
 
   // Register PWA service worker + live update listener
   if ("serviceWorker" in navigator) {

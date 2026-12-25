@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Privacy Policy — NEURON AI</title>
+  <meta name="theme-color" content="#0a0a0a" />
+  <link rel="icon" type="image/png" href="/static/icon-192.png" />
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px 16px 60px;
+      background: #0a0a0a;
+      color: #e5e5e5;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      line-height: 1.65;
+    }
+    .wrap {
+      max-width: 720px;
+      margin: 0 auto;
+      background: #141414;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      border-radius: 20px;
+      padding: 32px 26px;
+    }
+    .top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 18px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+    }
+    h1 { margin: 0; font-size: 1.6rem; color: #f5f5f5; letter-spacing: -0.02em; }
+    h2 { margin: 24px 0 8px; font-size: 1.05rem; color: #f5f5f5; }
+    p, li { color: #c7c7c7; font-size: 0.94rem; }
+    ul { padding-left: 20px; margin: 8px 0; }
+    li { margin: 6px 0; }
+    .meta { font-size: 0.8rem; color: #9a9a9a; margin: 0 0 12px; }
+    .back {
+      text-decoration: none;
+      background: #e5e5e5;
+      color: #0a0a0a;
+      padding: 8px 14px;
+      border-radius: 999px;
+      font-size: 0.82rem;
+      font-weight: 700;
+    }
+    .back:hover { background: #ffffff; }
+    a { color: #f5f5f5; }
+    .note {
+      background: #1c1c1c;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 12px;
+      padding: 12px 14px;
+      font-size: 0.86rem;
+      color: #d4d4d4;
+      margin-top: 16px;
+    }
+  </style>
+</head>
+<body>
+  <main class="wrap">
+    <div class="top">
+      <div>
+        <h1>Privacy Policy — NEURON AI</h1>
+        <p class="meta">Last updated: December 25, 2026 · Creator: Karan Kumar</p>
+      </div>
+      <a class="back" href="/">← Open App</a>
+    </div>
+
+    <p>NEURON AI respects your privacy. This policy explains what information we collect, how it is protected, and how you can delete your account and data at any time.</p>
+
+    <h2>1. Information We Collect</h2>
+    <ul>
+      <li><strong>Account information:</strong> Username, display name, and securely hashed password (PBKDF2-HMAC-SHA256 with 210,000 iterations and random salt).</li>
+      <li><strong>Chats, memories &amp; reminders:</strong> Messages, saved facts, and reminders you create are encrypted at rest using Fernet (AES-128-CBC + HMAC-SHA256).</li>
+      <li><strong>Private Chat Lock PIN:</strong> Stored strictly as a salted PBKDF2 hash. Locked chat titles and messages are hidden until unlocked with your PIN.</li>
+      <li><strong>Uploaded files &amp; voice input:</strong> Documents/images you attach and voice prompts you submit are processed solely to generate your requested answer or file.</li>
+      <li><strong>Optional Personal API Key:</strong> If you choose to save your own Google Gemini API key, it is stored encrypted at rest and used only for your requests.</li>
+    </ul>
+
+    <h2>2. Third-Party AI Processing</h2>
+    <p>To answer questions, search the web, generate images, or synthesize speech, NEURON AI forwards only the necessary prompt/context over encrypted HTTPS to configured third-party providers (such as Google Gemini, Tavily Search, Cloudflare Workers AI, or Sarvam AI). Please avoid sharing highly sensitive personal secrets (passwords, bank PINs, government IDs) inside AI prompts.</p>
+
+    <h2>3. Cookies &amp; Local Storage</h2>
+    <p>We use a single essential <code>HttpOnly</code> session cookie (<code>neuron_session</code>) solely to keep you logged in. We do not use advertising trackers or sell your data to third parties. Locked chat titles and messages are never stored in browser <code>localStorage</code>.</p>
+
+    <h2>4. Data Security</h2>
+    <p>All communication uses HTTPS in production. Sensitive user content is encrypted at rest inside our database (SQLite or PostgreSQL), and every account's chats, memories, reminders, and files are isolated from other users.</p>
+
+    <h2>5. Account &amp; Data Deletion</h2>
+    <p>You can permanently delete your account and all associated data (chats, messages, memories, reminders, uploaded files, generated files, and sessions) directly inside the app:</p>
+    <div class="note">
+      Open <strong>NEURON AI → Settings → Preferences → Delete My Account</strong>, enter your password, and confirm. Deletion is immediate and permanent.
+    </div>
+
+    <h2>6. Children's Privacy</h2>
+    <p>NEURON AI is not intended for children under 13. If you believe an account was created by a child under 13, please contact us so it can be removed.</p>
+
+    <h2>7. Changes &amp; Contact</h2>
+    <p>We may update this Privacy Policy as NEURON AI evolves. Updates will be posted directly at this page (<code>/privacy</code>). For privacy questions or deletion help, contact the developer: <strong>Karan Kumar</strong> (via the GitHub repository <a href="https://github.com/karan127-prog/NEURON-AI" target="_blank" rel="noreferrer">karan127-prog/NEURON-AI</a>).</p>
+  </main>
+</body>
+</html>
