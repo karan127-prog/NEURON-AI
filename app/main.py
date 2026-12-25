@@ -521,13 +521,12 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-APP_VERSION = "2.5.0"
-APP_UPDATE_NOTES = "Full-page Settings with left-side rows & top search bar, plus Delete Chat confirmation dialog!"
+APP_VERSION = "2.5.1"
+APP_UPDATE_NOTES = "API Key section is now Admin-only & app stays on your current version until you tap Update."
 APP_CHANGELOG = [
-    "Full-page Settings layout (like ChatGPT/iOS) with left-side rows and top Search bar.",
-    "Double-confirmation Delete Chat dialog prevents accidental chat deletion or clearing.",
-    "Automatic What's New popup notifies every user once per update.",
-    "Clean mobile Settings navigation with back button and spacious cards.",
+    "API Key entry is now strictly Admin-only (hidden from regular users).",
+    "App stays frozen on your current version until you explicitly tap Update.",
+    "What's New popup now appears right after you install an update.",
 ]
 
 
@@ -623,25 +622,25 @@ def api_auth_delete_account(
 
 
 @app.get("/api/user/api-key")
-def api_get_user_api_key(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
-    key = db_get_user_gemini_key(user["username"])
+def api_get_user_api_key(admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+    key = db_get_user_gemini_key(admin["username"])
     return {"configured": bool(key), "preview": mask_secret(key)}
 
 
 @app.post("/api/user/api-key")
 def api_set_user_api_key(
     payload: UserApiKeyRequest,
-    user: Dict[str, Any] = Depends(require_user),
+    admin: Dict[str, Any] = Depends(require_admin),
 ) -> Dict[str, Any]:
     raw = (payload.gemini_api_key or "").strip()
     if raw == "__CLEAR__":
-        db_set_user_gemini_key(user["username"], "")
-        log_event(user["username"], "user_api_key_cleared", "removed personal Gemini key")
+        db_set_user_gemini_key(admin["username"], "")
+        log_event(admin["username"], "user_api_key_cleared", "removed personal Gemini key")
         return {"ok": True, "configured": False, "preview": ""}
     if len(raw) < 12:
         raise HTTPException(status_code=400, detail="Please enter a valid Gemini API key.")
-    db_set_user_gemini_key(user["username"], raw)
-    log_event(user["username"], "user_api_key_set", "saved encrypted personal Gemini key")
+    db_set_user_gemini_key(admin["username"], raw)
+    log_event(admin["username"], "user_api_key_set", "saved encrypted personal Gemini key")
     return {"ok": True, "configured": True, "preview": mask_secret(raw)}
 
 

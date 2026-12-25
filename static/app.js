@@ -2330,9 +2330,9 @@
       grp.classList.toggle("hidden", !hay.toLowerCase().includes(q));
     });
     if (q) {
-      // Auto-switch to whichever visible tab holds a match
+      // Do NOT auto-switch to new features until user clicks Update!
       const inPrefs = [...document.querySelectorAll("#tab-prefs .settings-group")].some((g) => !g.classList.contains("hidden"));
-      const inAccount = [...document.querySelectorAll("#tab-account .settings-group")].some((g) => !g.classList.contains("hidden"));
+      const inAccount = [...document.querySelectorAll("#tab-account .settings-group")].some((g) => !g.classList.contains("hidden") && (!g.classList.contains("admin-only") || state.user?.role === "admin"));
       if (!inPrefs && inAccount) {
         document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "tab-account"));
         document.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === "tab-account"));
@@ -2828,10 +2828,11 @@
       }
       if (pendingSwWorker) {
         pendingSwWorker.postMessage({ type: "SKIP_WAITING" });
+        await new Promise((resolve) => setTimeout(resolve, 350));
       }
     } catch {}
     // Session cookie (neuron_session) stays intact so user stays logged in!
-    setTimeout(() => window.location.reload(), 200);
+    window.location.reload();
   }
 
   els.updateApplyBtn?.addEventListener("click", applyAppUpdate);
@@ -2873,23 +2874,27 @@
       const localVer = localStorage.getItem(APP_VERSION_KEY);
       const seenVer = localStorage.getItem(SEEN_WHATS_NEW_KEY);
 
-      if (els.appVersionLabel) els.appVersionLabel.textContent = `NEURON AI v${serverVer}`;
-
-      // Automatically show "What's New" once per version for EVERY user!
-      if (state.user && seenVer !== serverVer) {
-        openWhatsNewModal(serverVer, latestChangelog);
-      }
+      if (els.appVersionLabel) els.appVersionLabel.textContent = `NEURON AI v${localVer || serverVer}`;
 
       if (!localVer) {
         localStorage.setItem(APP_VERSION_KEY, serverVer);
+        localStorage.setItem(SEEN_WHATS_NEW_KEY, serverVer);
         if (els.appUpdateStatus) els.appUpdateStatus.textContent = "You're on the latest version.";
         return;
       }
       if (localVer !== serverVer) {
-        if (els.appUpdateStatus) els.appUpdateStatus.textContent = `New version v${serverVer} available!`;
+        // Stay on pinned old version until the user EXPLICITLY clicks Update!
+        // Do NOT show What's New yet — show it right AFTER the user installs the update.
+        if (els.appUpdateStatus) els.appUpdateStatus.textContent = `Update v${serverVer} available (staying on v${localVer}).`;
         showUpdateBanner(serverVer, notes);
-      } else if (manual && els.appUpdateStatus) {
-        els.appUpdateStatus.textContent = `Up to date (v${serverVer}) · Checked just now.`;
+      } else {
+        // User IS on the latest version: show What's New once right after updating!
+        if (state.user && seenVer !== serverVer) {
+          openWhatsNewModal(serverVer, latestChangelog);
+        }
+        if (manual && els.appUpdateStatus) {
+          els.appUpdateStatus.textContent = `Up to date (v${serverVer}) · Checked just now.`;
+        }
       }
     } catch {
       if (manual && els.appUpdateStatus) {
@@ -2904,7 +2909,7 @@
   // Personal Gemini API Key (BYOK) & Delete My Account (Play Store Policy)
   // ---------------------------------------------------------------------------
   async function loadUserApiKeyStatus() {
-    if (!state.user || !els.userKeyPreview) return;
+    if (!state.user || state.user.role !== "admin" || !els.userKeyPreview) return;
     try {
       const res = await fetch("/api/user/api-key");
       if (!res.ok) return;

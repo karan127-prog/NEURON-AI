@@ -1,8 +1,8 @@
-const CACHE_NAME = "neuron-ai-shell-v10";
+const CACHE_NAME = "neuron-ai-shell-v11";
 const PRECACHE = [
   "/",
-  "/static/styles.css?v=33",
-  "/static/app.js?v=33",
+  "/static/styles.css?v=34",
+  "/static/app.js?v=34",
   "/static/manifest.json",
   "/static/icon.svg",
   "/static/icon-192.png",
@@ -10,6 +10,7 @@ const PRECACHE = [
 ];
 
 self.addEventListener("install", (e) => {
+  // Pre-cache current shell, but NEVER auto-activate or overwrite an older active app version until user clicks Update!
   e.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE).catch(() => {}))
   );
@@ -42,6 +43,7 @@ self.addEventListener("fetch", (e) => {
     return;
   }
 
+  // Strictly serve the user's pinned cached version (even across reloads!) until they explicitly tap Update!
   e.respondWith(
     caches.match(e.request, { ignoreSearch: false }).then((cached) => {
       if (cached) return cached;

@@ -15,7 +15,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=33" />
+  <link rel="stylesheet" href="/static/styles.css?v=34" />
 </head>
 <body>
   <!-- Native-style App Launch Splash Screen -->
@@ -439,16 +439,16 @@
             </div>
           </div>
 
-          <div class="settings-group" data-search="gemini api key personal byok quota">
-            <div class="settings-group-title">Personal API Key (Optional)</div>
+          <div class="settings-group admin-only" data-search="gemini api key personal byok quota">
+            <div class="settings-group-title">Personal API Key (Admin Only)</div>
             <div class="form-group byok-card">
               <label for="user-gemini-key-input">Your Gemini API Key <span id="user-key-preview" class="key-preview"></span></label>
               <div class="model-row">
-                <input id="user-gemini-key-input" type="password" class="input-text" placeholder="Optional: AQ.… (no shared limits)" autocomplete="off" />
+                <input id="user-gemini-key-input" type="password" class="input-text" placeholder="Optional: AQ.… (Admin override)" autocomplete="off" />
                 <button id="user-key-save-btn" type="button" class="btn btn-primary btn-sm">Save</button>
                 <button id="user-key-clear-btn" type="button" class="btn btn-secondary btn-sm hidden">Clear</button>
               </div>
-              <div class="field-help">Stored encrypted just for your account. Uses your own free Google AI Studio quota!</div>
+              <div class="field-help">Admin only — stored encrypted for your account.</div>
               <div id="user-key-feedback" class="settings-feedback hidden"></div>
             </div>
           </div>
@@ -773,6 +773,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=33"></script>
+  <script src="/static/app.js?v=34"></script>
 </body>
 </html>
