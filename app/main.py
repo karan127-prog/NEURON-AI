@@ -510,6 +510,15 @@ def serve_privacy() -> FileResponse:
     return FileResponse(STATIC_DIR / "privacy.html")
 
 
+@app.get("/.well-known/assetlinks.json")
+def serve_assetlinks() -> FileResponse:
+    return FileResponse(
+        STATIC_DIR / ".well-known" / "assetlinks.json",
+        media_type="application/json",
+        headers={"Cache-Control": "no-cache"},
+    )
+
+
 @app.get("/")
 def serve_index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})

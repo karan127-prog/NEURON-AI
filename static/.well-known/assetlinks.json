@@ -1,0 +1,12 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.onrender.neuron_ai_5c2w.twa",
+      "sha256_cert_fingerprints": [
+        "72:E1:C9:2B:E6:4A:82:3D:DB:F3:CC:32:AD:6F:3D:BF:8F:87:EA:35:D4:53:47:A8:A5:A1:4D:92:29:2E:95:3D"
+      ]
+    }
+  }
+]
