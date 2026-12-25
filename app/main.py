@@ -491,8 +491,8 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-APP_VERSION = "2.2.1"
-APP_UPDATE_NOTES = "Fixed Gemini rate-limit loop: smart 3.x flash-lite ranking, dead 404 skipping & per-key cooldowns."
+APP_VERSION = "2.2.2"
+APP_UPDATE_NOTES = "Much faster voice startup (sentence streaming + instant Hinglish phonics) & smart web search only when needed."
 
 
 @app.get("/api/health")

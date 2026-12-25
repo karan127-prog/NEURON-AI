@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import re
 from typing import AsyncGenerator, Dict, Optional, Tuple
@@ -10,6 +11,14 @@ import httpx
 from app.config import get_settings
 
 SARVAM_TTS_URL = "https://api.sarvam.ai/text-to-speech"
+_SARVAM_HTTP_CLIENT: Optional[httpx.Client] = None
+
+
+def _get_sarvam_client() -> httpx.Client:
+    global _SARVAM_HTTP_CLIENT
+    if _SARVAM_HTTP_CLIENT is None or _SARVAM_HTTP_CLIENT.is_closed:
+        _SARVAM_HTTP_CLIENT = httpx.Client(timeout=15.0)
+    return _SARVAM_HTTP_CLIENT
 
 # Sarvam Bulbul v3 supports these 11 authentic Indian BCP-47 language codes
 SARVAM_LANG_MAP: Dict[str, str] = {
@@ -159,40 +168,66 @@ def _apply_pronunciation_fixes(text: str, hindi_mode: bool = True) -> str:
     return s
 
 
-def _transliterate_hinglish_for_hindi_voice(text: str) -> str:
-    """Convert Roman-script Hindi words to Devanagari while keeping English words natural."""
-    api_key = get_settings().get("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        return _apply_pronunciation_fixes(text, hindi_mode=True)
-    try:
-        from app.providers import _get_gemini_client
-        from google.genai import types
+# Ultra-fast instant local Hinglish -> Devanagari phonetic map (< 1ms, zero API delay!)
+_FAST_HINGLISH_MAP: Dict[str, str] = {
+    "hlo": "हेलो", "helo": "हेलो", "namaste": "नमस्ते", "haan": "हाँ", "han": "हाँ", "ha": "हाँ",
+    "nahi": "नहीं", "nhi": "नहीं", "naa": "ना", "kya": "क्या", "hai": "है", "hain": "हैं",
+    "hoon": "हूँ", "hu": "हूँ", "hun": "हूँ", "tha": "था", "thi": "थी", "the": "थे",
+    "main": "मैं", "mein": "मैं", "mai": "मैं", "mujhe": "मुझे", "mera": "मेरा", "meri": "मेरी", "mere": "मेरे",
+    "tum": "तुम", "tumhe": "तुम्हें", "tumhara": "तुम्हारा", "tumhari": "तुम्हारी", "tumhare": "तुम्हारे",
+    "aap": "आप", "aapko": "आपको", "aapka": "आपका", "aapki": "आपकी", "aapke": "आपके",
+    "hum": "हम", "ham": "हम", "humara": "हमारा", "hamara": "हमारा", "humari": "हमारी", "hamare": "हमारे",
+    "yeh": "यह", "ye": "ये", "woh": "वह", "wo": "वो", "yaha": "यहाँ", "yahan": "यहाँ", "wahan": "वहाँ",
+    "aur": "और", "ya": "या", "par": "पर", "bhi": "भी", "toh": "तो", "to": "तो", "hi": "ही",
+    "lekin": "लेकिन", "magar": "मगर", "kyunki": "क्योंकि", "kyuki": "क्योंकि", "agar": "अगर", "jab": "जब",
+    "ab": "अब", "abhi": "अभी", "phir": "फिर", "fir": "फिर", "kab": "कब", "kahan": "कहाँ", "kaha": "कहाँ",
+    "kyu": "क्यों", "kyun": "क्यों", "kaise": "कैसे", "kaisa": "कैसा", "kaisi": "कैसी", "kaun": "कौन",
+    "kuch": "कुछ", "sab": "सब", "bahut": "बहुत", "bohot": "बहुत", "thoda": "थोड़ा", "thodi": "थोड़ी",
+    "zyada": "ज़्यादा", "jada": "ज़्यादा", "kam": "कम", "sirf": "सिर्फ़", "bas": "बस",
+    "accha": "अच्छा", "acha": "अच्छा", "achha": "अच्छा", "achhi": "अच्छी", "acchi": "अच्छी", "theek": "ठीक", "thik": "ठीक",
+    "badiya": "बढ़िया", "badhiya": "बढ़िया", "sahi": "सही", "galat": "ग़लत", "maza": "मज़ा",
+    "jaise": "जैसे", "waise": "वैसे", "dono": "दोनों", "bura": "बुरा", "naya": "नया", "nayi": "नई",
+    "bilkul": "बिल्कुल", "zaroor": "ज़रूर", "pakka": "पक्का", "shukriya": "शुक्रिया",
+    "batao": "बताओ", "btao": "बताओ", "bata": "बता", "batati": "बताती", "batana": "बताना",
+    "suno": "सुनो", "sun": "सुन", "sunna": "सुनना", "dekho": "देखो", "dekh": "देख", "dekhna": "देखना",
+    "chalo": "चलो", "chal": "चल", "aao": "आओ", "jao": "जाओ", "karo": "करो", "karna": "करना",
+    "karke": "करके", "karti": "करती", "kar": "कर", "rhi": "रही", "rahi": "रही", "raha": "रहा", "rahe": "रहे",
+    "sakti": "सकती", "sakta": "सकता", "sakte": "सकते", "gayi": "गई", "gaya": "गया", "gaye": "गए",
+    "hui": "हुई", "hua": "हुआ", "hue": "हुए", "liya": "लिया", "diya": "दिया", "kiya": "किया",
+    "hona": "होना", "hota": "होता", "hoti": "होती", "hote": "होते", "hoga": "होगा", "hogi": "होगी",
+    "aaj": "आज", "kal": "कल", "raat": "रात", "subah": "सुबह", "din": "दिन", "waqt": "वक्त", "samay": "समय",
+    "dil": "दिल", "jaan": "जान", "pyaar": "प्यार", "pyar": "प्यार", "pyaari": "प्यारी", "pyara": "प्यारा",
+    "khushi": "ख़ुशी", "khush": "ख़ुश", "muskaan": "मुस्कान", "muskan": "मुस्कान", "yaad": "याद",
+    "baat": "बात", "baatein": "बातें", "kaam": "काम", "dost": "दोस्त", "yaar": "यार", "saath": "साथ",
+    "paas": "पास", "mann": "मन", "man": "मन", "neend": "नींद", "sapna": "सपना", "sapne": "सपने",
+    "sawaal": "सवाल", "sawal": "सवाल", "jawab": "जवाब", "madad": "मदद", "matlab": "मतलब",
+    "samajh": "समझ", "samjho": "समझो", "lagta": "लगता", "lagti": "लगती", "laga": "लगा", "lagi": "लगी",
+    "chahta": "चाहता", "chahti": "चाहती", "chahiye": "चाहिए", "bolo": "बोलो", "bol": "बोल",
+    "bolti": "बोलती", "milte": "मिलते", "milna": "मिलना", "hamesha": "हमेशा", "ek": "एक", "do": "दो",
+    "koi": "कोई", "kisi": "किसी", "apna": "अपना", "apni": "अपनी", "apne": "अपने", "wala": "वाला",
+    "wali": "वाली", "wale": "वाले", "ke": "के", "ki": "की", "ka": "का", "ko": "को", "se": "से", "ne": "ने",
+    "pe": "पे", "tak": "तक", "liye": "लिए", "baare": "बारे", "sabse": "सबसे", "pehle": "पहले",
+    "baad": "बाद", "sunkar": "सुनकर", "dekhkar": "देखकर", "aawaz": "आवाज़", "ladki": "लड़की",
+    "banaya": "बनाया", "kisne": "किसने", "khud": "ख़ुद", "bina": "बिना", "sir": "सर",
+}
 
-        client = _get_gemini_client(api_key)
-        prompt = (
-            "Prepare the following Indian conversational text for a soft, intimate FEMALE Hindi/Hinglish text-to-speech voice. "
-            "Rules:\n"
-            "1. Convert ALL Hindi/Urdu words—including shorthand spellings like 'nhi', 'bohot', 'btao', 'hlo', 'accha', 'kyu', 'kr', 'rhi'—into clean, properly spelled Devanagari Hindi script (e.g., नहीं, बहुत, बताओ, हेलो, अच्छा, क्यों, कर, रही).\n"
-            "2. ALWAYS write 'NEURON AI' as 'न्यूरॉन ए-आई' and 'NEURON' as 'न्यूरॉन'.\n"
-            "3. Keep genuine English words natural and fix any accidental masculine first-person verb referring to the AI into feminine (e.g., 'सकता हूँ' -> 'सकती हूँ', 'रहा हूँ' -> 'रही हूँ').\n"
-            "4. Add gentle commas and pauses ('...', ',') for a calm, soft, unhurried, intimate tone.\n"
-            "5. Return ONLY the final spoken text—no explanations, no quotes:\n\n" + text
-        )
-        for m in ("gemini-3.1-flash-lite", "gemini-2.5-flash-lite", "gemini-3.5-flash-lite"):
-            try:
-                resp = client.models.generate_content(
-                    model=m,
-                    contents=prompt,
-                    config=types.GenerateContentConfig(temperature=0.0),
-                )
-                out = (resp.text or "").strip()
-                if out and len(re.findall(r"[\u0900-\u097F]", out)) >= 2:
-                    return _apply_pronunciation_fixes(out, hindi_mode=True)
-            except Exception:
-                continue
-    except Exception:
-        pass
-    return _apply_pronunciation_fixes(text, hindi_mode=True)
+_WORD_SPLIT_RE = re.compile(r"([A-Za-z']+)")
+
+
+def _fast_hinglish_to_devanagari(text: str) -> str:
+    """Instant dictionary transliteration for common Hinglish words (no LLM latency!)."""
+    fixed = _apply_pronunciation_fixes(text, hindi_mode=True)
+    parts = _WORD_SPLIT_RE.split(fixed)
+    out = []
+    for tok in parts:
+        low = tok.lower()
+        out.append(_FAST_HINGLISH_MAP.get(low, tok))
+    return "".join(out)
+
+
+def _transliterate_hinglish_for_hindi_voice(text: str) -> str:
+    """Instant local Devanagari normalization — zero extra Gemini API wait!"""
+    return _fast_hinglish_to_devanagari(text)
 
 
 def pick_indian_female_voice(text: str, language_code: str = "en") -> str:
@@ -261,56 +296,55 @@ def synthesize_sarvam_audio(text: str, language_code: str = "en") -> Optional[Tu
     cache_key = f"{requested_speaker}:{target_lang}"
 
     try:
-        with httpx.Client(timeout=20.0) as client:
-            idx = 0
-            while idx < len(candidates) and idx < 8:
-                model_id, speaker_id = candidates[idx]
-                idx += 1
-                if model_id == "bulbul:v4-flash":
-                    payload = {
-                        "text": text[:2400],
-                        "language_code": target_lang,
-                        "speaker": speaker_id,
-                        "model": model_id,
-                        "pace": pace,
-                        "speech_sample_rate": 24000,
-                        "output_audio_codec": "wav",
-                    }
-                else:
-                    payload = {
-                        "inputs": [text[:2400]],
-                        "target_language_code": target_lang,
-                        "speaker": speaker_id,
-                        "model": model_id,
-                        "speech_sample_rate": 24000,
-                        "pace": pace,
-                        "loudness": 0.95,
-                        "enable_preprocessing": True,
-                    }
+        client = _get_sarvam_client()
+        idx = 0
+        while idx < len(candidates) and idx < 8:
+            model_id, speaker_id = candidates[idx]
+            idx += 1
+            if model_id == "bulbul:v4-flash":
+                payload = {
+                    "text": text[:2400],
+                    "language_code": target_lang,
+                    "speaker": speaker_id,
+                    "model": model_id,
+                    "pace": pace,
+                    "speech_sample_rate": 24000,
+                    "output_audio_codec": "wav",
+                }
+            else:
+                payload = {
+                    "inputs": [text[:2400]],
+                    "target_language_code": target_lang,
+                    "speaker": speaker_id,
+                    "model": model_id,
+                    "speech_sample_rate": 24000,
+                    "pace": pace,
+                    "loudness": 0.95,
+                    "enable_preprocessing": True,
+                }
 
-                r = client.post(SARVAM_TTS_URL, headers=headers, json=payload)
-                if r.status_code >= 400:
-                    err_text = r.text[:600]
-                    print(f"[NEURON] Sarvam TTS ({model_id}/{speaker_id}) HTTP {r.status_code}: {err_text[:260]}", flush=True)
-                    # Auto-discover valid speaker IDs matching base_name from validation error if returned!
-                    matches = re.findall(rf"\b({re.escape(base_name)}_[a-z0-9_]+)\b", r.text.lower())
-                    for m in matches:
-                        pair = (model_id, m)
-                        if pair not in candidates:
-                            candidates.insert(idx, pair)
-                    continue
+            r = client.post(SARVAM_TTS_URL, headers=headers, json=payload)
+            if r.status_code >= 400:
+                err_text = r.text[:600]
+                print(f"[NEURON] Sarvam TTS ({model_id}/{speaker_id}) HTTP {r.status_code}: {err_text[:260]}", flush=True)
+                matches = re.findall(rf"\b({re.escape(base_name)}_[a-z0-9_]+)\b", r.text.lower())
+                for m in matches:
+                    pair = (model_id, m)
+                    if pair not in candidates:
+                        candidates.insert(idx, pair)
+                continue
 
-                data = r.json()
-                audios = data.get("audios") or []
-                if not audios:
-                    continue
-                wav_bytes = base64.b64decode(audios[0])
-                _SARVAM_RESOLVED_SPEAKER_CACHE[cache_key] = (model_id, speaker_id)
-                print(
-                    f"[NEURON] Sarvam {model_id} speaker={speaker_id} lang={target_lang} bytes={len(wav_bytes)}",
-                    flush=True,
-                )
-                return wav_bytes, "audio/wav"
+            data = r.json()
+            audios = data.get("audios") or []
+            if not audios:
+                continue
+            wav_bytes = base64.b64decode(audios[0])
+            _SARVAM_RESOLVED_SPEAKER_CACHE[cache_key] = (model_id, speaker_id)
+            print(
+                f"[NEURON] Sarvam {model_id} speaker={speaker_id} lang={target_lang} bytes={len(wav_bytes)}",
+                flush=True,
+            )
+            return wav_bytes, "audio/wav"
     except Exception as e:
         print(f"[NEURON] Sarvam TTS error: {str(e)[:200]}", flush=True)
     return None
@@ -337,8 +371,8 @@ async def synthesize_speech_bytes(text: str, language_code: str = "en") -> Tuple
         is_indic = code != "en" or len(re.findall(r"[\u0900-\u097F]", cleaned)) >= 3
         spoken_text = _apply_pronunciation_fixes(spoken_text, hindi_mode=is_indic)
 
-    # 1) Best option: Sarvam AI Bulbul (soft, intimate, emotional Indian girl voice!)
-    sarvam_res = synthesize_sarvam_audio(spoken_text, code)
+    # 1) Best option: Sarvam AI Bulbul (run off event loop with reused HTTP client!)
+    sarvam_res = await asyncio.to_thread(synthesize_sarvam_audio, spoken_text, code)
     if sarvam_res:
         wav_bytes, mime = sarvam_res
         return wav_bytes, mime, "sarvam"

@@ -18,22 +18,40 @@ _TRIVIAL_MESSAGES = {
 }
 
 
+# Only search the internet when the question genuinely needs live, recent, or external web facts!
+_NEEDS_WEB_RE = re.compile(
+    r"\b("
+    r"search|google|online|web|internet|website|source|link|citation|"
+    r"news|latest|recent|breaking|update|updates|headline|headlines|trending|viral|"
+    r"today|tonight|yesterday|tomorrow|right now|currently|current|"
+    r"2025|2026|2027|"
+    r"weather|mausam|forecast|temperature|rain|"
+    r"price|cost|rate|rates|stock|share|sensex|nifty|gold|silver|petrol|diesel|bitcoin|btc|crypto|usd|inr|exchange rate|"
+    r"score|match|cricket|ipl|football|fifa|world cup|live score|winner|won|result|results|rank|cutoff|exam date|admit card|"
+    r"release date|released|box office|election|minister|president|ceo of|founder of|"
+    r"rumor|rumour|fact check|verify|true or false|did you hear|heard that|suna hai|"
+    r"aaj ka|aaj ki|taaza|khabar|samachar|bhav|kya rate|kaun jeeta|kab release"
+    r")\b",
+    flags=re.IGNORECASE,
+)
+
+
 def should_skip_web_search(message: str, has_files: bool = False) -> bool:
-    cleaned = re.sub(r"[^a-z0-9\s]+", "", (message or "").lower()).strip()
-    if len(cleaned) <= 2:
+    raw = (message or "").strip()
+    cleaned = re.sub(r"[^a-z0-9\s]+", " ", raw.lower()).strip()
+    if len(cleaned) <= 3:
         return True
     if cleaned in _TRIVIAL_MESSAGES:
         return True
-    # When asking about an attached image/file, skip web search unless user asks for online info
-    if has_files:
-        wants_web = bool(
-            re.search(
-                r"\b(search|google|online|web|internet|latest|news|today|current|price|rumor|rumour|verify online|fact check)\b",
-                cleaned,
-            )
-        )
-        if not wants_web:
-            return True
+    # Always skip web search unless the user actually asks for live/current/external web info
+    if not _NEEDS_WEB_RE.search(cleaned):
+        return True
+    # If files are attached, still only search when explicitly asked for online/news/verify info
+    if has_files and not re.search(
+        r"\b(search|google|online|web|internet|latest|news|today|current|price|rumor|rumour|verify|fact check)\b",
+        cleaned,
+    ):
+        return True
     return False
 
 

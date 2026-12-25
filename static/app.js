@@ -847,6 +847,7 @@
   }
 
   function stopSpeaking() {
+    state._ttsRunId = (state._ttsRunId || 0) + 1;
     if (state.audioEl) {
       try {
         state.audioEl.pause();
@@ -862,6 +863,43 @@
     state.speakingMsgIdx = null;
   }
 
+  function splitSpeechChunks(raw) {
+    const clean = stripMarkdownForSpeech(raw).slice(0, 3200);
+    if (!clean) return [];
+    const sentences = clean.match(/[^.!?।]+[.!?।]*/g) || [clean];
+    const chunks = [];
+    let cur = "";
+    for (const s of sentences) {
+      const piece = s.trim();
+      if (!piece) continue;
+      // Keep the FIRST chunk short (~140 chars) so voice starts speaking almost instantly!
+      const limit = chunks.length === 0 ? 150 : 380;
+      if (cur && (cur + " " + piece).length > limit) {
+        chunks.push(cur);
+        cur = piece;
+      } else {
+        cur = cur ? cur + " " + piece : piece;
+      }
+    }
+    if (cur) chunks.push(cur);
+    return chunks;
+  }
+
+  async function fetchTtsBlob(chunkText) {
+    const res = await fetch("/api/tts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        text: chunkText,
+        language: state.language || "en",
+      }),
+    });
+    if (!res.ok) throw new Error("Neural TTS failed");
+    const blob = await res.blob();
+    if (!blob || blob.size < 200) throw new Error("Empty audio");
+    return blob;
+  }
+
   async function toggleSpeak(text, idx) {
     if (state.speakingMsgIdx === idx) {
       stopSpeaking();
@@ -869,39 +907,48 @@
       return;
     }
     stopSpeaking();
+    const runId = (state._ttsRunId || 0) + 1;
+    state._ttsRunId = runId;
     state.speakingMsgIdx = idx;
     renderMessages();
 
-    try {
-      const res = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          text: String(text || "").slice(0, 4000),
-          language: state.language || "en",
-        }),
-      });
-      if (!res.ok) throw new Error("Neural TTS failed");
-      const blob = await res.blob();
-      if (state.speakingMsgIdx !== idx) return; // cancelled while fetching
-      if (!blob || blob.size < 200) throw new Error("Empty audio");
+    const chunks = splitSpeechChunks(text);
+    if (!chunks.length) {
+      stopSpeaking();
+      renderMessages();
+      return;
+    }
 
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      state.audioUrl = url;
-      state.audioEl = audio;
-      audio.onended = () => {
-        if (state.speakingMsgIdx === idx) {
-          stopSpeaking();
-          renderMessages();
+    try {
+      // Prefetch chunk 1 immediately, then pipeline chunk i+1 while chunk i plays!
+      let nextPromise = fetchTtsBlob(chunks[0]);
+      for (let i = 0; i < chunks.length; i++) {
+        const blob = await nextPromise;
+        if (state._ttsRunId !== runId || state.speakingMsgIdx !== idx) return;
+
+        // Start fetching the next sentence in parallel while current sentence plays
+        if (i + 1 < chunks.length) {
+          nextPromise = fetchTtsBlob(chunks[i + 1]);
         }
-      };
-      audio.onerror = () => {
-        stopSpeaking();
-        renderMessages();
-      };
-      await audio.play();
+
+        const url = URL.createObjectURL(blob);
+        const audio = new Audio(url);
+        state.audioUrl = url;
+        state.audioEl = audio;
+        await new Promise((resolve, reject) => {
+          audio.onended = resolve;
+          audio.onerror = reject;
+          audio.play().catch(reject);
+        });
+        URL.revokeObjectURL(url);
+        if (state.audioUrl === url) state.audioUrl = null;
+        if (state.audioEl === audio) state.audioEl = null;
+        if (state._ttsRunId !== runId || state.speakingMsgIdx !== idx) return;
+      }
+      stopSpeaking();
+      renderMessages();
     } catch (err) {
+      if (state._ttsRunId !== runId) return;
       console.warn("Indian neural TTS fallback:", err);
       stopSpeaking();
       renderMessages();
