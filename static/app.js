@@ -121,6 +121,10 @@
     whatsNewList: document.getElementById("whats-new-list"),
     whatsNewOkBtn: document.getElementById("whats-new-ok-btn"),
     settingsSearchInput: document.getElementById("settings-search-input"),
+    settingsBackBtn: document.getElementById("settings-back-btn"),
+    deleteChatModal: document.getElementById("delete-chat-modal"),
+    deleteChatMsg: document.getElementById("delete-chat-msg"),
+    deleteChatConfirmBtn: document.getElementById("delete-chat-confirm-btn"),
     appVersionLabel: document.getElementById("app-version-label"),
     appUpdateStatus: document.getElementById("app-update-status"),
     biometricEnableBtn: document.getElementById("biometric-enable-btn"),
@@ -741,26 +745,8 @@
           syncChatToServer(chat);
         }
       });
-      item.querySelector(".del").addEventListener("click", async () => {
-        const tok = state.unlockedTokens[chat.id];
-        const delHeaders = tok ? { "X-Chat-Unlock-Token": tok } : {};
-        const dr = await fetch(`/api/chats/${encodeURIComponent(chat.id)}`, { method: "DELETE", headers: delHeaders });
-        if (!dr.ok) {
-          const data = await dr.json().catch(() => ({}));
-          alert(data.detail || "Could not delete chat.");
-          return;
-        }
-        delete state.unlockedTokens[chat.id];
-        state.chats = state.chats.filter((c) => c.id !== chat.id);
-        if (state.activeChatId === chat.id) {
-          const fallback = state.chats.find((c) => !c.locked);
-          state.activeChatId = fallback ? fallback.id : null;
-          state.messages = fallback ? [...(fallback.messages || [])] : [];
-        }
-        saveChats();
-        renderChatHistory();
-        renderMessages();
-        updateChatLockUI();
+      item.querySelector(".del").addEventListener("click", () => {
+        confirmDeleteChat(chat.id, chat.title || "this chat");
       });
       els.chatHistoryList.appendChild(item);
     }
@@ -2176,7 +2162,7 @@
     }
   }
 
-  function openSettings(tabId = "tab-prefs") {
+  function openSettings(tabId = "tab-prefs", drillIn = false) {
     closeMobileDrawer();
     els.settingsFeedback.classList.add("hidden");
     els.userKeyFeedback?.classList.add("hidden");
@@ -2187,7 +2173,11 @@
     els.cfgCfToken.value = "";
     els.cfgSarvamKey.value = "";
     els.cfgCompatKey.value = "";
+    if (els.settingsSearchInput) els.settingsSearchInput.value = "";
+    document.querySelectorAll(".settings-group").forEach((g) => g.classList.remove("hidden"));
     switchSettingsTab(tabId);
+    const shouldDrill = window.innerWidth > 820 || drillIn || tabId !== "tab-prefs";
+    els.settingsModal.classList.toggle("mobile-section-open", shouldDrill);
     els.settingsModal.classList.remove("hidden");
   }
 
@@ -2317,7 +2307,12 @@
   });
 
   document.querySelectorAll(".tab-btn").forEach((btn) => {
-    btn.addEventListener("click", () => switchSettingsTab(btn.dataset.tab));
+    btn.addEventListener("click", () => {
+      switchSettingsTab(btn.dataset.tab);
+      if (window.innerWidth <= 820) {
+        els.settingsModal.classList.add("mobile-section-open");
+      }
+    });
   });
 
   document.querySelectorAll(".subtab-btn").forEach((btn) => {
@@ -2341,9 +2336,11 @@
       if (!inPrefs && inAccount) {
         document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "tab-account"));
         document.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === "tab-account"));
+        els.settingsModal.classList.add("mobile-section-open");
       } else if (inPrefs) {
         document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === "tab-prefs"));
         document.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === "tab-prefs"));
+        els.settingsModal.classList.add("mobile-section-open");
       }
     }
   });
@@ -2402,23 +2399,62 @@
   els.mExportMdBtn?.addEventListener("click", () => { closeMobileDrawer(); els.exportMdBtn.click(); });
   els.mExportPdfBtn?.addEventListener("click", () => { closeMobileDrawer(); els.exportPdfBtn.click(); });
   els.mClearChatBtn?.addEventListener("click", () => { closeMobileDrawer(); els.clearChatBtn.click(); });
-  els.clearChatBtn.addEventListener("click", () => {
-    stopSpeaking();
-    state.messages = [];
-    if (state.activeChatId) {
-      const delId = state.activeChatId;
-      const tok = state.unlockedTokens[delId];
-      const headers = tok ? { "X-Chat-Unlock-Token": tok } : {};
-      state.chats = state.chats.filter((c) => c.id !== delId);
-      fetch(`/api/chats/${encodeURIComponent(delId)}`, { method: "DELETE", headers }).catch(() => {});
-      delete state.unlockedTokens[delId];
-      state.activeChatId = null;
-      localStorage.removeItem(activeChatKey());
-      saveChats();
-      renderChatHistory();
+  let pendingDeleteChatId = null;
+
+  function confirmDeleteChat(chatId, label = "this chat") {
+    pendingDeleteChatId = chatId;
+    if (els.deleteChatMsg) {
+      els.deleteChatMsg.textContent = `Are you sure you want to permanently delete "${label}"? This cannot be undone.`;
     }
+    els.deleteChatModal?.classList.remove("hidden");
+  }
+
+  els.deleteChatConfirmBtn?.addEventListener("click", async () => {
+    const cid = pendingDeleteChatId;
+    pendingDeleteChatId = null;
+    els.deleteChatModal?.classList.add("hidden");
+    if (!cid) {
+      stopSpeaking();
+      state.messages = [];
+      renderMessages();
+      updateChatLockUI();
+      return;
+    }
+    const tok = state.unlockedTokens[cid];
+    const delHeaders = tok ? { "X-Chat-Unlock-Token": tok } : {};
+    const dr = await fetch(`/api/chats/${encodeURIComponent(cid)}`, { method: "DELETE", headers: delHeaders });
+    if (!dr.ok && dr.status !== 404) {
+      const data = await dr.json().catch(() => ({}));
+      alert(data.detail || "Could not delete chat.");
+      return;
+    }
+    delete state.unlockedTokens[cid];
+    state.chats = state.chats.filter((c) => c.id !== cid);
+    if (state.activeChatId === cid) {
+      const fallback = state.chats.find((c) => !c.locked);
+      state.activeChatId = fallback ? fallback.id : null;
+      state.messages = fallback ? [...(fallback.messages || [])] : [];
+      localStorage.removeItem(activeChatKey());
+    }
+    saveChats();
+    renderChatHistory();
     renderMessages();
     updateChatLockUI();
+  });
+
+  els.settingsBackBtn?.addEventListener("click", () => {
+    const isMobile = window.innerWidth <= 820;
+    if (isMobile && els.settingsModal.classList.contains("mobile-section-open")) {
+      els.settingsModal.classList.remove("mobile-section-open");
+      return;
+    }
+    els.settingsModal.classList.add("hidden");
+  });
+
+  els.clearChatBtn.addEventListener("click", () => {
+    if (!state.activeChatId && !state.messages.length) return;
+    const ch = state.chats.find((c) => c.id === state.activeChatId);
+    confirmDeleteChat(state.activeChatId, ch?.title || "this chat");
   });
 
   document.querySelectorAll(".starter-card").forEach((card) => {

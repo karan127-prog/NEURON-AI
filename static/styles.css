@@ -915,7 +915,7 @@ html, body {
 
 /* Tabbed Settings Modal */
 .modal {
-  position: fixed; inset: 0; z-index: 100;
+  position: fixed; inset: 0; z-index: 160;
   display: flex; align-items: center; justify-content: center;
 }
 .modal-backdrop { position: absolute; inset: 0; background: rgba(0, 0, 0, 0.72); backdrop-filter: blur(4px); }
@@ -1010,6 +1010,95 @@ html, body {
 }
 .tab-pane.active { display: flex; }
 .tab-pane > * { flex-shrink: 0; min-width: 0; }
+
+/* Full-Page Settings Layout (Left Rows + Top Search Bar) */
+.modal-fullpage {
+  z-index: 120;
+  padding: 0;
+  background: var(--bg);
+}
+.modal-fullpage .modal-settings {
+  width: 100vw;
+  height: 100vh;
+  height: 100dvh;
+  max-height: 100dvh;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--bg);
+}
+.modal-fullpage .modal-settings::before {
+  display: none !important;
+}
+.settings-topbar {
+  padding: calc(12px + env(safe-area-inset-top)) 20px 12px;
+  gap: 14px;
+  background: var(--bg-elev);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.settings-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.settings-topbar .settings-search-wrap {
+  flex: 1;
+  max-width: 420px;
+  padding: 0;
+}
+.settings-layout {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 248px 1fr;
+}
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 12px;
+  border-bottom: none;
+  border-right: 1px solid var(--border);
+  background: var(--bg-elev);
+  overflow-y: auto;
+}
+.settings-nav .tab-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  border: none;
+  border-bottom: none;
+  border-radius: 11px;
+  padding: 11px 14px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.settings-nav .tab-btn:hover {
+  background: var(--bg-panel);
+  color: var(--text-heading);
+}
+.settings-nav .tab-btn.active {
+  background: var(--bg-hover);
+  color: var(--text-heading);
+}
+.nav-arrow {
+  color: var(--text-muted);
+  font-size: 1.05rem;
+  line-height: 1;
+}
+.settings-content {
+  padding: 24px 32px calc(32px + env(safe-area-inset-bottom));
+  background: var(--bg);
+}
+.settings-content .tab-pane {
+  max-width: 780px;
+  width: 100%;
+}
 
 /* Clean Spacious Settings Redesign */
 .settings-search-wrap {
@@ -1906,7 +1995,50 @@ html, body {
     width: 100%;
   }
   .settings-search-wrap {
-    padding: 10px 14px 0;
+    padding: 0;
+  }
+  .settings-topbar {
+    flex-wrap: wrap;
+    padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
+    gap: 10px;
+  }
+  .settings-topbar .settings-search-wrap {
+    order: 3;
+    flex: 1 0 100%;
+    max-width: none;
+  }
+  .settings-layout {
+    display: flex;
+    flex-direction: column;
+    flex: 1 1 auto;
+    min-height: 0;
+  }
+  .settings-nav {
+    border-right: none;
+    background: var(--bg);
+    padding: 14px;
+    gap: 8px;
+    flex: 1 1 auto;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  .settings-nav .tab-btn {
+    background: var(--bg-elev);
+    border: 1px solid var(--border);
+    padding: 14px 16px;
+    font-size: 0.94rem;
+    border-radius: 14px;
+  }
+  .settings-content {
+    display: none;
+    padding: 16px 14px calc(28px + env(safe-area-inset-bottom));
+  }
+  /* Mobile drill-in state: hide left rows list, show selected section */
+  .modal-fullpage.mobile-section-open .settings-nav {
+    display: none;
+  }
+  .modal-fullpage.mobile-section-open .settings-content {
+    display: flex;
   }
   .settings-group {
     padding: 14px;

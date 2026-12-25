@@ -15,7 +15,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=32" />
+  <link rel="stylesheet" href="/static/styles.css?v=33" />
 </head>
 <body>
   <!-- Native-style App Launch Splash Screen -->
@@ -300,28 +300,30 @@
     </main>
   </div>
 
-  <!-- Unified Tabbed Settings Modal -->
-  <div id="settings-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-    <div class="modal-backdrop" data-close="settings-modal"></div>
+  <!-- Full-Page Settings View -->
+  <div id="settings-modal" class="modal modal-fullpage hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
     <div class="modal-card modal-settings">
-      <div class="modal-head">
-        <h2 id="settings-title">⚙ Settings</h2>
-        <button class="icon-btn ghost-btn" data-close="settings-modal">✕</button>
+      <div class="modal-head settings-topbar">
+        <div class="settings-topbar-left">
+          <button id="settings-back-btn" type="button" class="icon-btn ghost-btn" aria-label="Back">←</button>
+          <h2 id="settings-title">Settings</h2>
+        </div>
+        <div class="settings-search-wrap">
+          <input id="settings-search-input" type="search" class="chat-search" placeholder="Search settings…" aria-label="Search settings" />
+        </div>
+        <button class="icon-btn ghost-btn" data-close="settings-modal" aria-label="Close Settings">✕</button>
       </div>
 
-      <div class="settings-search-wrap">
-        <input id="settings-search-input" type="search" class="chat-search" placeholder="Search settings (voice, pin, key, update…)" aria-label="Search settings" />
-      </div>
+      <div class="settings-layout">
+        <nav class="tabs-bar settings-nav" role="tablist" aria-label="Settings sections">
+          <button type="button" class="tab-btn active" data-tab="tab-prefs"><span>General</span><span class="nav-arrow">›</span></button>
+          <button type="button" class="tab-btn" data-tab="tab-account"><span>Account &amp; Security</span><span class="nav-arrow">›</span></button>
+          <button type="button" class="tab-btn" data-tab="tab-data"><span>Data &amp; Files</span><span class="nav-arrow">›</span></button>
+          <button type="button" class="tab-btn admin-only" data-tab="tab-keys"><span>API Keys</span><span class="nav-arrow">›</span></button>
+          <button type="button" class="tab-btn admin-only" data-tab="tab-admin"><span>Admin</span><span class="nav-arrow">›</span></button>
+        </nav>
 
-      <div class="tabs-bar" role="tablist">
-        <button type="button" class="tab-btn active" data-tab="tab-prefs">General</button>
-        <button type="button" class="tab-btn" data-tab="tab-account">Account</button>
-        <button type="button" class="tab-btn" data-tab="tab-data">Data</button>
-        <button type="button" class="tab-btn admin-only" data-tab="tab-keys">API Keys</button>
-        <button type="button" class="tab-btn admin-only" data-tab="tab-admin">Admin</button>
-      </div>
-
-      <div class="modal-body">
+        <div class="modal-body settings-content">
         <!-- Tab 1: General (Spacious Grouped Cards) -->
         <div id="tab-prefs" class="tab-pane active">
           <div class="settings-group" data-search="brain model speed fast deep think language india personality vibe romantic friendly mode">
@@ -648,6 +650,7 @@
           <div class="section-label" style="margin-top:6px;">Recent Security Audit Log</div>
           <div id="admin-audit-list" class="audit-list"></div>
         </div>
+        </div>
       </div>
     </div>
   </div>
@@ -723,6 +726,24 @@
     </div>
   </div>
 
+  <!-- Confirm Delete Chat Modal -->
+  <div id="delete-chat-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="del-chat-title">
+    <div class="modal-backdrop" data-close="delete-chat-modal"></div>
+    <div class="modal-card modal-pin">
+      <div class="modal-head">
+        <h2 id="del-chat-title">Delete Chat?</h2>
+        <button class="icon-btn ghost-btn" data-close="delete-chat-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="delete-chat-msg" class="modal-note">Are you sure you want to permanently delete this chat? This cannot be undone.</p>
+        <div class="pane-foot" style="gap:8px;">
+          <button type="button" class="btn btn-secondary btn-sm" data-close="delete-chat-modal">Cancel</button>
+          <button id="delete-chat-confirm-btn" type="button" class="btn btn-danger btn-sm">Delete</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Automatic What's New Popup Modal (shown once per version to all users) -->
   <div id="whats-new-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="whats-new-title">
     <div class="modal-backdrop" data-close="whats-new-modal"></div>
@@ -752,6 +773,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=32"></script>
+  <script src="/static/app.js?v=33"></script>
 </body>
 </html>

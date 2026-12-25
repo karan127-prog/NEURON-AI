@@ -521,14 +521,13 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-APP_VERSION = "2.4.0"
-APP_UPDATE_NOTES = "Clean redesigned Settings UI with search & automatic What's New popup for all users!"
+APP_VERSION = "2.5.0"
+APP_UPDATE_NOTES = "Full-page Settings with left-side rows & top search bar, plus Delete Chat confirmation dialog!"
 APP_CHANGELOG = [
-    "Redesigned Settings into 3 clean tabs (General, Account, Data) with live Search.",
-    "Automatic What's New popup notifies every user about new updates.",
-    "Settings → General → App & Updates keeps an Update Now button even after clicking Later.",
-    "Chat Folders, ★ Saved Messages, Read-Only Share Links, Slash Commands (/) & MP3 Download.",
-    "Fingerprint Unlock option for Private Chats & Groq/OpenRouter auto-fallback.",
+    "Full-page Settings layout (like ChatGPT/iOS) with left-side rows and top Search bar.",
+    "Double-confirmation Delete Chat dialog prevents accidental chat deletion or clearing.",
+    "Automatic What's New popup notifies every user once per update.",
+    "Clean mobile Settings navigation with back button and spacious cards.",
 ]
 
 
