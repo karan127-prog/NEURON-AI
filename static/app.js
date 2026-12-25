@@ -2347,7 +2347,13 @@
     }
     const tok = state.unlockedTokens[state.activeChatId];
     const extra = tok ? `&unlock=${encodeURIComponent(tok)}` : "";
-    window.location.href = `/api/chats/${encodeURIComponent(state.activeChatId)}/export?fmt=${fmt}${extra}`;
+    const url = `/api/chats/${encodeURIComponent(state.activeChatId)}/export?fmt=${fmt}${extra}`;
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
   };
   els.exportMdBtn.addEventListener("click", () => exportActive("md"));
   els.exportPdfBtn.addEventListener("click", () => exportActive("pdf"));

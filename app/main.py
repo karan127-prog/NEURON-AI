@@ -494,8 +494,8 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-APP_VERSION = "2.2.3"
-APP_UPDATE_NOTES = "Live streaming MP3 voice (starts while typing!), optional top Update bar (Update / Later) & 30-day login."
+APP_VERSION = "2.2.4"
+APP_UPDATE_NOTES = "Smoother fullscreen Android app launch (cached assetlinks, no URL-bar flash on Privacy/Export)."
 
 
 @app.get("/api/health")
@@ -518,7 +518,7 @@ def serve_assetlinks() -> FileResponse:
     return FileResponse(
         STATIC_DIR / ".well-known" / "assetlinks.json",
         media_type="application/json",
-        headers={"Cache-Control": "no-cache"},
+        headers={"Cache-Control": "public, max-age=86400"},
     )
 
 
