@@ -494,8 +494,8 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-APP_VERSION = "2.2.5"
-APP_UPDATE_NOTES = "True word-by-word streaming synced with live female voice + unbuffered stream headers."
+APP_VERSION = "2.2.6"
+APP_UPDATE_NOTES = "Instant cache-first app launch (<30ms) to remove the blank screen & top loading bar on mobile."
 
 
 @app.get("/api/health")
