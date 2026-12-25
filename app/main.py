@@ -478,14 +478,23 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
+APP_VERSION = "2.1.0"
+APP_UPDATE_NOTES = "Native app experience, mobile bottom-sheet UI, Private Chat Lock & auto-updates."
+
+
 @app.get("/api/health")
 def api_health() -> Dict[str, str]:
-    return {"status": "ok", "app": "NEURON AI"}
+    return {"status": "ok", "app": "NEURON AI", "version": APP_VERSION}
+
+
+@app.get("/api/version")
+def api_version() -> Dict[str, str]:
+    return {"version": APP_VERSION, "notes": APP_UPDATE_NOTES, "app": "NEURON AI"}
 
 
 @app.get("/")
 def serve_index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/api/auth/me")

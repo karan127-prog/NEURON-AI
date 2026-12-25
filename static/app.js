@@ -7,6 +7,7 @@
   const VIBE_KEY = "neuron_ai_vibe_v1";
   const MODE_KEY = "neuron_ai_mode_v1";
   const AUTO_SPEAK_KEY = "neuron_ai_autospeak_v1";
+  const APP_VERSION_KEY = "neuron_ai_version_v1";
 
   const SPEECH_LOCALES = {
     en: "en-IN",
@@ -105,6 +106,15 @@
     pinConfirmInput: document.getElementById("pin-confirm-input"),
     pinError: document.getElementById("pin-error"),
     pinSubmitBtn: document.getElementById("pin-submit-btn"),
+    appSplash: document.getElementById("app-splash"),
+    updateBanner: document.getElementById("update-banner"),
+    updateBannerTitle: document.getElementById("update-banner-title"),
+    updateBannerNotes: document.getElementById("update-banner-notes"),
+    updateApplyBtn: document.getElementById("update-apply-btn"),
+    appVersionLabel: document.getElementById("app-version-label"),
+    appUpdateStatus: document.getElementById("app-update-status"),
+    installAppBtn: document.getElementById("install-app-btn"),
+    checkUpdateBtn: document.getElementById("check-update-btn"),
     reminderToast: document.getElementById("reminder-toast"),
     reminderToastText: document.getElementById("reminder-toast-text"),
     reminderToastClose: document.getElementById("reminder-toast-close"),
@@ -2313,13 +2323,123 @@
     }
   });
 
-  // Register PWA service worker
+  // ---------------------------------------------------------------------------
+  // Native App Install Prompt & Live Auto-Update System
+  // ---------------------------------------------------------------------------
+  let deferredInstallPrompt = null;
+  let pendingSwWorker = null;
+  let latestServerVersion = null;
+
+  const isStandaloneApp = () =>
+    window.matchMedia("(display-mode: standalone)").matches || window.navigator.standalone === true;
+
+  window.addEventListener("beforeinstallprompt", (e) => {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    if (els.installAppBtn && !isStandaloneApp()) {
+      els.installAppBtn.classList.remove("hidden");
+    }
+  });
+
+  window.addEventListener("appinstalled", () => {
+    deferredInstallPrompt = null;
+    els.installAppBtn?.classList.add("hidden");
+  });
+
+  els.installAppBtn?.addEventListener("click", async () => {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    await deferredInstallPrompt.userChoice.catch(() => {});
+    deferredInstallPrompt = null;
+    els.installAppBtn.classList.add("hidden");
+  });
+
+  function showUpdateBanner(version, notes) {
+    if (els.updateBannerTitle) {
+      els.updateBannerTitle.textContent = version ? `Update v${version} ready` : "Update available";
+    }
+    if (els.updateBannerNotes) {
+      els.updateBannerNotes.textContent = notes || "Tap Update Now to get the latest improvements.";
+    }
+    els.updateBanner?.classList.remove("hidden");
+  }
+
+  async function applyAppUpdate() {
+    els.updateApplyBtn.disabled = true;
+    els.updateApplyBtn.textContent = "Updating…";
+    try {
+      if (latestServerVersion) localStorage.setItem(APP_VERSION_KEY, latestServerVersion);
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      if (pendingSwWorker) {
+        pendingSwWorker.postMessage({ type: "SKIP_WAITING" });
+      }
+    } catch {}
+    setTimeout(() => window.location.reload(), 200);
+  }
+
+  els.updateApplyBtn?.addEventListener("click", applyAppUpdate);
+
+  async function checkForAppUpdate(manual = false) {
+    try {
+      const res = await fetch("/api/version", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      const serverVer = String(data.version || "").trim();
+      const notes = String(data.notes || "").trim();
+      if (!serverVer) return;
+      latestServerVersion = serverVer;
+      const localVer = localStorage.getItem(APP_VERSION_KEY);
+
+      if (els.appVersionLabel) els.appVersionLabel.textContent = `NEURON AI v${serverVer}`;
+      if (!localVer) {
+        localStorage.setItem(APP_VERSION_KEY, serverVer);
+        if (els.appUpdateStatus) els.appUpdateStatus.textContent = "You're on the latest version.";
+        return;
+      }
+      if (localVer !== serverVer) {
+        if (els.appUpdateStatus) els.appUpdateStatus.textContent = `New version v${serverVer} available!`;
+        showUpdateBanner(serverVer, notes);
+      } else if (manual && els.appUpdateStatus) {
+        els.appUpdateStatus.textContent = `Up to date (v${serverVer}) · Checked just now.`;
+      }
+    } catch {
+      if (manual && els.appUpdateStatus) {
+        els.appUpdateStatus.textContent = "Offline — couldn't check for updates.";
+      }
+    }
+  }
+
+  els.checkUpdateBtn?.addEventListener("click", () => checkForAppUpdate(true));
+
+  // Register PWA service worker + live update listener
   if ("serviceWorker" in navigator) {
-    navigator.serviceWorker.register("/static/sw.js").catch(() => {});
+    navigator.serviceWorker.register("/static/sw.js").then((reg) => {
+      reg.addEventListener("updatefound", () => {
+        const sw = reg.installing;
+        if (!sw) return;
+        sw.addEventListener("statechange", () => {
+          if (sw.state === "installed" && navigator.serviceWorker.controller) {
+            pendingSwWorker = sw;
+            showUpdateBanner(latestServerVersion, "Fresh app update downloaded. Tap to apply.");
+          }
+        });
+      });
+      setInterval(() => reg.update().catch(() => {}), 15 * 60 * 1000);
+    }).catch(() => {});
+  }
+
+  function hideSplashScreen() {
+    if (!els.appSplash) return;
+    setTimeout(() => els.appSplash.classList.add("done"), 260);
   }
 
   // Boot
   (async function init() {
+    checkForAppUpdate(false);
+    setInterval(() => checkForAppUpdate(false), 15 * 60 * 1000);
     const savedTheme = localStorage.getItem(THEME_KEY);
     if (savedTheme) document.documentElement.dataset.theme = savedTheme;
     const savedVibe = localStorage.getItem(VIBE_KEY);
@@ -2344,6 +2464,10 @@
       if (data.authenticated && data.user) {
         state.user = data.user;
         await bootWorkspace();
+        // Handle Android/iOS home-screen shortcut actions
+        const action = new URLSearchParams(window.location.search).get("action");
+        if (action === "new") startNewChat();
+        else if (action === "voice") startVoiceCall();
       } else {
         setAuthMode(state.setupRequired ? "signup" : "login");
         els.authScreen.classList.remove("hidden");
@@ -2351,6 +2475,8 @@
     } catch {
       setAuthMode("login");
       els.authScreen.classList.remove("hidden");
+    } finally {
+      hideSplashScreen();
     }
   })();
 })();

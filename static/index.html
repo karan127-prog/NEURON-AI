@@ -8,15 +8,46 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="apple-mobile-web-app-title" content="NEURON AI" />
-  <link rel="apple-touch-icon" href="/static/icon.svg" />
+  <link rel="apple-touch-icon" href="/static/icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="manifest" href="/static/manifest.json" />
+  <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=24" />
+  <link rel="stylesheet" href="/static/styles.css?v=25" />
 </head>
 <body>
+  <!-- Native-style App Launch Splash Screen -->
+  <div id="app-splash" class="app-splash" aria-hidden="true">
+    <div class="splash-inner">
+      <svg class="splash-logo" viewBox="0 0 36 36" fill="none">
+        <circle cx="18" cy="18" r="15" stroke="url(#gradSplash)" stroke-width="1.8" />
+        <circle cx="18" cy="9" r="2.8" fill="#e5e5e5" />
+        <circle cx="10" cy="23" r="2.8" fill="#a3a3a3" />
+        <circle cx="26" cy="23" r="2.8" fill="#737373" />
+        <circle cx="18" cy="18" r="2.4" fill="#ffffff" />
+        <path d="M18 9L18 18M10 23L18 18M26 23L18 18" stroke="url(#gradSplash)" stroke-width="1.3" stroke-opacity="0.85" />
+        <defs>
+          <linearGradient id="gradSplash" x1="0" y1="0" x2="36" y2="36">
+            <stop offset="0%" stop-color="#e5e5e5" />
+            <stop offset="100%" stop-color="#737373" />
+          </linearGradient>
+        </defs>
+      </svg>
+      <div class="splash-title">NEURON <span>AI</span></div>
+    </div>
+  </div>
+
+  <!-- Live In-App Update Banner -->
+  <div id="update-banner" class="update-banner hidden" role="status">
+    <div class="update-banner-text">
+      <strong id="update-banner-title">Update available</strong>
+      <span id="update-banner-notes">Tap to load the latest version of NEURON AI.</span>
+    </div>
+    <button id="update-apply-btn" type="button" class="btn btn-primary btn-sm">Update Now</button>
+  </div>
+
   <div id="drop-overlay" class="drop-overlay hidden">
     <div class="drop-overlay-card">
       <div class="drop-icon">⬆️</div>
@@ -349,6 +380,17 @@
             </div>
             <button id="chat-lock-pin-btn" type="button" class="btn btn-secondary btn-sm">Set PIN</button>
           </div>
+
+          <div class="chat-lock-row app-update-card">
+            <div>
+              <strong id="app-version-label">NEURON AI App</strong>
+              <div id="app-update-status" class="field-help">Auto-updates enabled via server sync.</div>
+            </div>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+              <button id="install-app-btn" type="button" class="btn btn-primary btn-sm hidden">Install App</button>
+              <button id="check-update-btn" type="button" class="btn btn-secondary btn-sm">Check Updates</button>
+            </div>
+          </div>
         </div>
 
         <!-- Tab 2: Knowledge Files -->
@@ -576,6 +618,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=24"></script>
+  <script src="/static/app.js?v=25"></script>
 </body>
 </html>
