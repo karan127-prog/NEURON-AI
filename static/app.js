@@ -2125,24 +2125,62 @@
 
   function updateWelcomeGreeting() {
     if (!els.welcomeHeading) return;
-    if (!state.user) {
-      els.welcomeHeading.textContent = "Where should we begin?";
-      return;
-    }
-    const first = getFirstName(state.user);
-    if (!first) {
-      els.welcomeHeading.textContent = "Where should we begin?";
-      return;
-    }
+    const first = state.user ? getFirstName(state.user) : "";
     const hr = new Date().getHours();
-    const greetings =
-      hr < 12
-        ? [`Good morning, ${first}`, `Hey ${first}, where should we begin?`]
+    const timeLine =
+      hr < 5
+        ? (first ? `Still up, ${first}?` : "Late-night ideas?")
+        : hr < 12
+        ? (first ? `Good morning, ${first}` : "Good morning — where should we begin?")
         : hr < 17
-        ? [`Good afternoon, ${first}`, `Hey ${first}, where should we begin?`]
-        : [`Good evening, ${first}`, `Hey ${first}, where should we begin?`];
-    const idx = Math.floor(Math.random() * greetings.length);
-    els.welcomeHeading.textContent = greetings[idx];
+        ? (first ? `Good afternoon, ${first}` : "Good afternoon — what's next?")
+        : hr < 22
+        ? (first ? `Good evening, ${first}` : "Good evening — ready to start?")
+        : (first ? `Quiet night, ${first} — what's on your mind?` : "Quiet night — where should we begin?");
+
+    const pool = first
+      ? [
+          timeLine,
+          `Hey ${first}, where should we begin?`,
+          `What's on your mind, ${first}?`,
+          `Ready to build something cool, ${first}?`,
+          `Ask away, ${first}.`,
+          `What are we exploring today, ${first}?`,
+          `Back at it, ${first} — let's go.`,
+          `Got a question, ${first}?`,
+          `Let's think this through, ${first}.`,
+          `How can I help right now, ${first}?`,
+          `Tell me what you need, ${first}.`,
+          `Spark an idea, ${first}.`,
+          `Curious about something, ${first}?`,
+          `Good to see you, ${first}.`,
+          `What should we create, ${first}?`,
+          `Need a hand with something, ${first}?`,
+          `Fresh chat, fresh ideas — go ahead, ${first}.`,
+          `Anything I can make easier today, ${first}?`,
+          `Let's solve something interesting, ${first}.`,
+          `Say the word, ${first}.`,
+          `Your space is ready, ${first}.`,
+          `What's the plan, ${first}?`,
+        ]
+      : [
+          "Where should we begin?",
+          "What's on your mind?",
+          "Ask anything to get started.",
+          "Ready to explore an idea?",
+          "Curious about something?",
+          "Let's think it through.",
+        ];
+
+    const key = "neuron_last_greet_idx";
+    const lastRaw = localStorage.getItem(key);
+    const lastIdx = lastRaw !== null ? parseInt(lastRaw, 10) : -1;
+    let idx = Math.floor(Math.random() * pool.length);
+    if (pool.length > 1 && idx === lastIdx) {
+      idx = (idx + 1 + Math.floor(Math.random() * (pool.length - 1))) % pool.length;
+    }
+    localStorage.setItem(key, String(idx));
+    els.welcomeHeading.textContent = pool[idx];
   }
 
   function maybeOpenNameOnboard() {

@@ -672,11 +672,10 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.4.2"
-APP_UPDATE_NOTES = "Clean Preview button for HTML/CSS only + automatic Output block after every program!"
+APP_VERSION = "3.4.3"
+APP_UPDATE_NOTES = "22+ fresh, non-repeating personalized greetings on every refresh and new chat!"
 APP_CHANGELOG = [
-    "Preview button now appears exclusively on HTML and CSS code blocks.",
-    "For all other languages (Python, C, C++, Java, JS, SQL, etc.), NEURON AI automatically shows the Output right below the code.",
+    "Every refresh and new chat now shows a fresh personalized greeting (22+ varied lines, never repeating twice in a row).",
 ]
 
 
