@@ -15,7 +15,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=34" />
+  <link rel="stylesheet" href="/static/styles.css?v=35" />
 </head>
 <body>
   <!-- Native-style App Launch Splash Screen -->
@@ -90,6 +90,11 @@
         <button type="button" class="speed-btn" id="auth-tab-signup">Sign Up</button>
       </div>
 
+      <div id="auth-method-switch" class="auth-method-row">
+        <button type="button" class="auth-method-btn active" id="auth-method-pass">Username</button>
+        <button type="button" class="auth-method-btn" id="auth-method-phone">Phone OTP</button>
+      </div>
+
       <form id="auth-form" class="auth-form">
         <div id="auth-name-group" class="form-group hidden">
           <label for="auth-display-name">Your Name</label>
@@ -106,6 +111,39 @@
         <div id="auth-error" class="settings-feedback err hidden"></div>
         <button id="auth-submit-btn" type="submit" class="btn btn-primary full-width">Login</button>
       </form>
+
+      <form id="phone-auth-form" class="auth-form hidden">
+        <div class="form-group">
+          <label for="phone-input">Mobile Number</label>
+          <input id="phone-input" type="tel" inputmode="tel" class="input-text" placeholder="+91 9876543210" autocomplete="tel" />
+        </div>
+        <div id="phone-otp-group" class="form-group hidden">
+          <label for="phone-otp-input">6-Digit OTP</label>
+          <input id="phone-otp-input" type="text" inputmode="numeric" maxlength="6" class="input-text pin-input" placeholder="••••••" autocomplete="one-time-code" />
+        </div>
+        <div id="phone-auth-msg" class="settings-feedback ok hidden"></div>
+        <div id="phone-auth-error" class="settings-feedback err hidden"></div>
+        <button id="phone-send-otp-btn" type="button" class="btn btn-secondary full-width">Send OTP</button>
+        <button id="phone-verify-otp-btn" type="submit" class="btn btn-primary full-width hidden">Verify &amp; Continue</button>
+      </form>
+
+      <div id="oauth-section" class="oauth-section">
+        <div class="oauth-divider"><span>or continue with</span></div>
+        <div class="oauth-buttons">
+          <button type="button" class="oauth-btn" data-oauth="google">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M21.35 11.1h-9.18v2.73h5.51c-.24 1.28-.96 2.36-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.52 0-.62-.05-.9-.09-.86z"/><path d="M12.17 22c2.76 0 5.08-.91 6.77-2.48l-3.3-2.56c-.91.61-2.08.98-3.47.98-2.67 0-4.93-1.8-5.74-4.22H3.03v2.64A10.2 10.2 0 0 0 12.17 22z"/><path d="M6.43 13.72a6.12 6.12 0 0 1 0-3.9V7.18H3.03a10.2 10.2 0 0 0 0 9.18l3.4-2.64z"/><path d="M12.17 5.6c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.24 2.55 14.93 1.55 12.17 1.55A10.2 10.2 0 0 0 3.03 7.18l3.4 2.64c.81-2.42 3.07-4.22 5.74-4.22z"/></svg>
+            <span>Google</span>
+          </button>
+          <button type="button" class="oauth-btn" data-oauth="github">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.23c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.35 1.12 2.92.86.09-.67.35-1.12.63-1.38-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.73 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.8-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.6.69.49A10.24 10.24 0 0 0 22 12.23C22 6.58 17.52 2 12 2z"/></svg>
+            <span>GitHub</span>
+          </button>
+          <button type="button" class="oauth-btn" data-oauth="facebook">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M13.5 22v-8.2h2.76l.41-3.2H13.5V8.56c0-.93.26-1.56 1.59-1.56h1.7V4.14c-.3-.04-1.3-.14-2.47-.14-2.45 0-4.12 1.5-4.12 4.24v2.36H7.44v3.2h2.76V22h3.3z"/></svg>
+            <span>Facebook</span>
+          </button>
+        </div>
+      </div>
       <p class="auth-sub" style="margin:6px 0 0;font-size:0.75rem;">
         By continuing, you agree to our <a href="/privacy" style="color:var(--text);">Privacy Policy</a>.
       </p>
@@ -773,6 +811,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=34"></script>
+  <script src="/static/app.js?v=35"></script>
 </body>
 </html>

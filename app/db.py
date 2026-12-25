@@ -312,6 +312,15 @@ def init_db() -> None:
                     FOREIGN KEY (owner) REFERENCES users(username) ON DELETE CASCADE
                 );
                 CREATE INDEX IF NOT EXISTS idx_shared_owner ON shared_chats(owner, created_at DESC);
+
+                CREATE TABLE IF NOT EXISTS otp_codes (
+                    phone TEXT PRIMARY KEY,
+                    code_hash TEXT NOT NULL,
+                    salt TEXT NOT NULL,
+                    expires_at INTEGER NOT NULL,
+                    attempts INTEGER NOT NULL DEFAULT 0,
+                    last_sent_at INTEGER NOT NULL
+                );
                 """
             )
             # Safe additive schema upgrades for existing neuron.db / Postgres DBs
@@ -320,6 +329,10 @@ def init_db() -> None:
             _ensure_column(conn, "users", "chat_lock_salt", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "users", "gemini_api_key_enc", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "users", "biometric_cred_id", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, "users", "email", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, "users", "phone", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, "users", "oauth_provider", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, "users", "oauth_id", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "chats", "pinned", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column(conn, "chats", "locked", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column(conn, "chats", "folder", "TEXT NOT NULL DEFAULT ''")

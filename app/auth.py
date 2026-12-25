@@ -298,6 +298,76 @@ def delete_own_account(username: str, password: str) -> List[str]:
     return paths_to_remove
 
 
+def login_or_register_external(
+    provider: str,
+    oauth_id: str,
+    display_name: str = "",
+    email: str = "",
+    phone: str = "",
+) -> Dict[str, Any]:
+    """Find or create an account authenticated via Google, GitHub, Facebook, or Phone OTP."""
+    p = (provider or "").strip().lower()
+    oid = (oauth_id or phone or "").strip()
+    if not p or not oid:
+        raise ValueError("Invalid external login identity.")
+    now = int(time.time())
+    conn = get_conn()
+    try:
+        row = None
+        if phone:
+            row = conn.execute("SELECT * FROM users WHERE phone=?", (phone,)).fetchone()
+        if not row:
+            row = conn.execute(
+                "SELECT * FROM users WHERE oauth_provider=? AND oauth_id=?",
+                (p, oid),
+            ).fetchone()
+        if not row and email:
+            row = conn.execute("SELECT * FROM users WHERE email=?", (email.lower(),)).fetchone()
+
+        if row:
+            if row["disabled"]:
+                raise ValueError("This account has been disabled by the Admin.")
+            uname = row["username"]
+            conn.execute("UPDATE users SET last_login_at=? WHERE username=?", (now, uname))
+        else:
+            user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
+            is_first = user_count == 0
+            if not is_first and not db_is_signup_open():
+                raise ValueError("Public signup is currently closed (invite-only mode).")
+            role = "admin" if is_first else "user"
+            base = re.sub(r"[^a-z0-9]", "", (email.split("@")[0] if email else (phone[-10:] if phone else display_name)).lower())[:16] or p
+            uname = f"{p[:2]}_{base}"[:26]
+            suffix = 1
+            while conn.execute("SELECT 1 FROM users WHERE username=?", (uname,)).fetchone():
+                uname = f"{p[:2]}_{base[:20]}{suffix}"
+                suffix += 1
+            # Random unusable password hash for OAuth/OTP accounts (users can still set one later if desired)
+            pw_hash, salt = _hash_password(secrets.token_urlsafe(24))
+            final_display = (display_name or (f"User {phone[-4:]}" if phone else uname)).strip()[:60]
+            conn.execute(
+                """
+                INSERT INTO users
+                    (username, display_name, role, password_hash, salt, disabled, created_at, last_login_at, email, phone, oauth_provider, oauth_id)
+                VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
+                """,
+                (uname, final_display, role, pw_hash, salt, now, now, (email or "").lower(), phone or "", p, oid),
+            )
+
+        raw_token = secrets.token_urlsafe(32)
+        conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+        conn.execute(
+            "INSERT INTO sessions (token_hash, username, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (hash_session_token(raw_token), uname, now, now + SESSION_TTL_SECONDS),
+        )
+        conn.commit()
+        user_row = conn.execute("SELECT * FROM users WHERE username=?", (uname,)).fetchone()
+    finally:
+        conn.close()
+
+    log_event(uname, f"login_{p}", "external auth success")
+    return {"user": _row_to_public_user(user_row), "token": raw_token}
+
+
 def require_user(request: Request) -> Dict[str, Any]:
     token = request.cookies.get(SESSION_COOKIE_NAME)
     user = get_session_user(token)
