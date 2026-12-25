@@ -34,11 +34,9 @@ from app.auth import (
 )
 from app.oauth import (
     build_oauth_authorize_url,
-    create_and_send_phone_otp,
     exchange_oauth_code,
     get_oauth_availability,
     verify_oauth_state,
-    verify_phone_otp,
 )
 from app.charts import build_chart_spec_prompt, create_chart_png
 from app.config import DATA_DIR, STATIC_DIR, UPLOADS_DIR, get_public_status, get_settings, mask_secret, update_settings
@@ -400,20 +398,8 @@ class SettingsRequest(BaseModel):
     GITHUB_CLIENT_SECRET: Optional[str] = None
     FACEBOOK_APP_ID: Optional[str] = None
     FACEBOOK_APP_SECRET: Optional[str] = None
-    FAST2SMS_API_KEY: Optional[str] = None
-    TWILIO_ACCOUNT_SID: Optional[str] = None
-    TWILIO_AUTH_TOKEN: Optional[str] = None
-    TWILIO_PHONE_NUMBER: Optional[str] = None
-
-
-class PhoneOtpSendRequest(BaseModel):
-    phone: str = Field(..., min_length=8, max_length=24)
-
-
-class PhoneOtpVerifyRequest(BaseModel):
-    phone: str = Field(..., min_length=8, max_length=24)
-    otp: str = Field(..., min_length=4, max_length=8)
-    display_name: Optional[str] = ""
+    TWITTER_CLIENT_ID: Optional[str] = None
+    TWITTER_CLIENT_SECRET: Optional[str] = None
 
 
 class AuthRegisterRequest(BaseModel):
@@ -550,12 +536,12 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-APP_VERSION = "2.6.0"
-APP_UPDATE_NOTES = "Added Phone Number + OTP login, Google, GitHub & Facebook Sign-In options!"
+APP_VERSION = "2.6.1"
+APP_UPDATE_NOTES = "Added X (Twitter) Sign-In and removed Phone OTP for a cleaner, 100% free login experience!"
 APP_CHANGELOG = [
-    "Sign in or Sign up with Google, GitHub, or Facebook (OAuth 2.0).",
-    "Phone Number + 6-digit OTP login (Fast2SMS / Twilio ready, hashed OTP security).",
-    "Admin → API Keys includes setup fields for Google, GitHub, Facebook & SMS OTP.",
+    "Sign in or Sign up with Google, GitHub, Facebook, or X (Twitter) (OAuth 2.0 + PKCE).",
+    "Removed paid SMS Phone OTP option for a cleaner, free-forever login screen.",
+    "Cleaner public OAuth error messages (no internal config keys shown to users).",
 ]
 
 
@@ -610,15 +596,16 @@ def _external_base_url(request: Request) -> str:
 @app.get("/api/auth/oauth/{provider}/start")
 def api_oauth_start(provider: str, request: Request) -> Response:
     from fastapi.responses import RedirectResponse
+    from urllib.parse import quote
     p = provider.lower()
-    if p not in {"google", "github", "facebook"}:
+    if p not in {"google", "github", "facebook", "twitter"}:
         raise HTTPException(status_code=404, detail="Unknown OAuth provider.")
     redirect_uri = f"{_external_base_url(request)}/api/auth/oauth/{p}/callback"
     try:
         auth_url = build_oauth_authorize_url(p, redirect_uri)
         return RedirectResponse(url=auth_url, status_code=302)
     except ValueError as e:
-        return RedirectResponse(url=f"/?auth_error={__import__('urllib.parse', fromlist=['quote']).quote(str(e))}", status_code=302)
+        return RedirectResponse(url=f"/?auth_error={quote(str(e))}", status_code=302)
 
 
 @app.get("/api/auth/oauth/{provider}/callback")
@@ -626,13 +613,16 @@ def api_oauth_callback(provider: str, request: Request, code: str = "", state: s
     from fastapi.responses import RedirectResponse
     from urllib.parse import quote
     p = provider.lower()
+    if p not in {"google", "github", "facebook", "twitter"}:
+        return RedirectResponse(url=f"/?auth_error={quote('Unknown login provider.')}", status_code=302)
     if error:
         return RedirectResponse(url=f"/?auth_error={quote(error)}", status_code=302)
-    if not code or not verify_oauth_state(state, p):
+    code_verifier = verify_oauth_state(state, p)
+    if not code or code_verifier is None:
         return RedirectResponse(url=f"/?auth_error={quote('Login session expired. Please try again.')}", status_code=302)
     redirect_uri = f"{_external_base_url(request)}/api/auth/oauth/{p}/callback"
     try:
-        profile = exchange_oauth_code(p, code, redirect_uri)
+        profile = exchange_oauth_code(p, code, redirect_uri, code_verifier=code_verifier)
         res = login_or_register_external(
             provider=profile["provider"],
             oauth_id=profile["oauth_id"],
@@ -644,30 +634,6 @@ def api_oauth_callback(provider: str, request: Request, code: str = "", state: s
         return resp
     except Exception as e:
         return RedirectResponse(url=f"/?auth_error={quote(str(e)[:180])}", status_code=302)
-
-
-@app.post("/api/auth/phone/send-otp")
-def api_phone_send_otp(payload: PhoneOtpSendRequest) -> Dict[str, Any]:
-    try:
-        return create_and_send_phone_otp(payload.phone)
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
-
-
-@app.post("/api/auth/phone/verify-otp")
-def api_phone_verify_otp(payload: PhoneOtpVerifyRequest, response: Response) -> Dict[str, Any]:
-    try:
-        phone = verify_phone_otp(payload.phone, payload.otp)
-        res = login_or_register_external(
-            provider="phone",
-            oauth_id=phone,
-            phone=phone,
-            display_name=payload.display_name or "",
-        )
-        _set_session_cookie(response, res["token"])
-        return {"user": res["user"]}
-    except ValueError as e:
-        raise HTTPException(status_code=400, detail=str(e))
 
 
 @app.post("/api/auth/register")

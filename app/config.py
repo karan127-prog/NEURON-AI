@@ -34,10 +34,8 @@ ALLOWED_ENV_KEYS = {
     "GITHUB_CLIENT_SECRET",
     "FACEBOOK_APP_ID",
     "FACEBOOK_APP_SECRET",
-    "FAST2SMS_API_KEY",
-    "TWILIO_ACCOUNT_SID",
-    "TWILIO_AUTH_TOKEN",
-    "TWILIO_PHONE_NUMBER",
+    "TWITTER_CLIENT_ID",
+    "TWITTER_CLIENT_SECRET",
 }
 
 DEFAULT_OPENAI_COMPAT_URL = "https://integrate.api.nvidia.com/v1"
@@ -84,10 +82,8 @@ def get_settings() -> Dict[str, str]:
         "GITHUB_CLIENT_SECRET": os.getenv("GITHUB_CLIENT_SECRET", "").strip(),
         "FACEBOOK_APP_ID": os.getenv("FACEBOOK_APP_ID", "").strip(),
         "FACEBOOK_APP_SECRET": os.getenv("FACEBOOK_APP_SECRET", "").strip(),
-        "FAST2SMS_API_KEY": os.getenv("FAST2SMS_API_KEY", "").strip(),
-        "TWILIO_ACCOUNT_SID": os.getenv("TWILIO_ACCOUNT_SID", "").strip(),
-        "TWILIO_AUTH_TOKEN": os.getenv("TWILIO_AUTH_TOKEN", "").strip(),
-        "TWILIO_PHONE_NUMBER": os.getenv("TWILIO_PHONE_NUMBER", "").strip(),
+        "TWITTER_CLIENT_ID": os.getenv("TWITTER_CLIENT_ID", "").strip(),
+        "TWITTER_CLIENT_SECRET": os.getenv("TWITTER_CLIENT_SECRET", "").strip(),
     }
 
 
@@ -136,7 +132,7 @@ def get_public_status() -> Dict[str, Any]:
             "google": bool(s["GOOGLE_CLIENT_ID"] and s["GOOGLE_CLIENT_SECRET"]),
             "github": bool(s["GITHUB_CLIENT_ID"] and s["GITHUB_CLIENT_SECRET"]),
             "facebook": bool(s["FACEBOOK_APP_ID"] and s["FACEBOOK_APP_SECRET"]),
-            "phone_otp": bool(s["FAST2SMS_API_KEY"] or (s["TWILIO_ACCOUNT_SID"] and s["TWILIO_AUTH_TOKEN"] and s["TWILIO_PHONE_NUMBER"])),
+            "twitter": bool(s["TWITTER_CLIENT_ID"] and s["TWITTER_CLIENT_SECRET"]),
         },
     }
 
@@ -152,7 +148,7 @@ def update_settings(updates: Dict[str, str]) -> Dict[str, Any]:
         # Never overwrite an existing secret with an empty string unless explicitly requested via "__CLEAR__"
         if key in {
             "GEMINI_API_KEY", "TAVILY_API_KEY", "CF_API_TOKEN", "SARVAM_API_KEY", "OPENAI_COMPAT_API_KEY",
-            "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_SECRET", "FACEBOOK_APP_SECRET", "FAST2SMS_API_KEY", "TWILIO_AUTH_TOKEN",
+            "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_SECRET", "FACEBOOK_APP_SECRET", "TWITTER_CLIENT_SECRET",
         } and cleaned == "":
             continue
         if cleaned == "__CLEAR__":

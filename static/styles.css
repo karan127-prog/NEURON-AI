@@ -1484,27 +1484,6 @@ html, body {
   gap: 12px;
 }
 
-.auth-method-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 6px;
-}
-.auth-method-btn {
-  background: var(--bg-panel);
-  color: var(--text-muted);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 7px 10px;
-  font-size: 0.78rem;
-  font-weight: 600;
-  cursor: pointer;
-}
-.auth-method-btn.active {
-  background: var(--bg-hover);
-  color: var(--text-heading);
-  border-color: var(--border-strong);
-}
-
 .oauth-section {
   display: flex;
   flex-direction: column;
@@ -1527,7 +1506,7 @@ html, body {
 }
 .oauth-buttons {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(2, 1fr);
   gap: 8px;
 }
 .oauth-btn {

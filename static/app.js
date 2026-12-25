@@ -246,16 +246,6 @@
     authPassword: document.getElementById("auth-password"),
     authError: document.getElementById("auth-error"),
     authSubmitBtn: document.getElementById("auth-submit-btn"),
-    authMethodPass: document.getElementById("auth-method-pass"),
-    authMethodPhone: document.getElementById("auth-method-phone"),
-    phoneAuthForm: document.getElementById("phone-auth-form"),
-    phoneInput: document.getElementById("phone-input"),
-    phoneOtpGroup: document.getElementById("phone-otp-group"),
-    phoneOtpInput: document.getElementById("phone-otp-input"),
-    phoneAuthMsg: document.getElementById("phone-auth-msg"),
-    phoneAuthError: document.getElementById("phone-auth-error"),
-    phoneSendOtpBtn: document.getElementById("phone-send-otp-btn"),
-    phoneVerifyOtpBtn: document.getElementById("phone-verify-otp-btn"),
     oauthSection: document.getElementById("oauth-section"),
     userAvatar: document.getElementById("user-avatar"),
     userDisplayName: document.getElementById("user-display-name"),
@@ -2540,77 +2530,6 @@
   // Auth events
   els.authTabLogin.addEventListener("click", () => setAuthMode("login"));
   els.authTabSignup.addEventListener("click", () => setAuthMode("signup"));
-
-  function setAuthMethod(method) {
-    const isPhone = method === "phone";
-    els.authMethodPass?.classList.toggle("active", !isPhone);
-    els.authMethodPhone?.classList.toggle("active", isPhone);
-    els.authForm?.classList.toggle("hidden", isPhone);
-    els.phoneAuthForm?.classList.toggle("hidden", !isPhone);
-    els.authError?.classList.add("hidden");
-    els.phoneAuthError?.classList.add("hidden");
-    els.phoneAuthMsg?.classList.add("hidden");
-  }
-  els.authMethodPass?.addEventListener("click", () => setAuthMethod("pass"));
-  els.authMethodPhone?.addEventListener("click", () => setAuthMethod("phone"));
-
-  els.phoneSendOtpBtn?.addEventListener("click", async () => {
-    const phone = (els.phoneInput?.value || "").trim();
-    els.phoneAuthError.classList.add("hidden");
-    els.phoneAuthMsg.classList.add("hidden");
-    if (!phone) {
-      els.phoneAuthError.textContent = "Enter your mobile number.";
-      els.phoneAuthError.classList.remove("hidden");
-      return;
-    }
-    els.phoneSendOtpBtn.disabled = true;
-    try {
-      const res = await fetch("/api/auth/phone/send-otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Could not send OTP.");
-      els.phoneOtpGroup.classList.remove("hidden");
-      els.phoneVerifyOtpBtn.classList.remove("hidden");
-      els.phoneSendOtpBtn.textContent = "Resend OTP";
-      els.phoneAuthMsg.textContent = `OTP sent to ${data.phone}! Valid for 5 minutes.`;
-      els.phoneAuthMsg.classList.remove("hidden");
-      setTimeout(() => els.phoneOtpInput?.focus(), 40);
-    } catch (err) {
-      els.phoneAuthError.textContent = err.message;
-      els.phoneAuthError.classList.remove("hidden");
-    } finally {
-      els.phoneSendOtpBtn.disabled = false;
-    }
-  });
-
-  els.phoneAuthForm?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const phone = (els.phoneInput?.value || "").trim();
-    const otp = (els.phoneOtpInput?.value || "").trim();
-    els.phoneAuthError.classList.add("hidden");
-    els.phoneVerifyOtpBtn.disabled = true;
-    try {
-      const res = await fetch("/api/auth/phone/verify-otp", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ phone, otp }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Invalid OTP.");
-      state.user = data.user;
-      state.setupRequired = false;
-      els.phoneOtpInput.value = "";
-      await bootWorkspace();
-    } catch (err) {
-      els.phoneAuthError.textContent = err.message;
-      els.phoneAuthError.classList.remove("hidden");
-    } finally {
-      els.phoneVerifyOtpBtn.disabled = false;
-    }
-  });
 
   document.querySelectorAll(".oauth-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
