@@ -4106,11 +4106,126 @@
     codeText: document.getElementById("canvas-code-text"),
     tabPreview: document.getElementById("canvas-tab-preview"),
     tabCode: document.getElementById("canvas-tab-code"),
+    sizeToggle: document.getElementById("canvas-size-toggle"),
     sizeDesktop: document.getElementById("canvas-size-desktop"),
     sizeMobile: document.getElementById("canvas-size-mobile"),
     refreshBtn: document.getElementById("canvas-refresh-btn"),
     copyBtn: document.getElementById("canvas-copy-btn"),
   };
+
+  let _pyodidePromise = null;
+  async function loadPyodideEngine() {
+    if (window._neuronPyodide) return window._neuronPyodide;
+    if (!_pyodidePromise) {
+      _pyodidePromise = new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js";
+        script.onload = async () => {
+          try {
+            const py = await window.loadPyodide({ indexURL: "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/" });
+            window._neuronPyodide = py;
+            resolve(py);
+          } catch (e) {
+            _pyodidePromise = null;
+            reject(e);
+          }
+        };
+        script.onerror = () => {
+          _pyodidePromise = null;
+          reject(new Error("Could not load in-browser Python engine (check internet connection)."));
+        };
+        document.head.appendChild(script);
+      });
+    }
+    return _pyodidePromise;
+  }
+
+  async function runPythonInBrowser(code, stdinText) {
+    const t0 = performance.now();
+    const py = await loadPyodideEngine();
+    const lines = String(stdinText || "").trim() ? String(stdinText).split(/\r?\n/) : [];
+    let lineIdx = 0;
+    const out = [];
+    const err = [];
+    py.setStdout({ batched: (s) => out.push(s) });
+    py.setStderr({ batched: (s) => err.push(s) });
+    py.setStdin({
+      stdin: () => (lineIdx < lines.length ? lines[lineIdx++] : undefined),
+    });
+    let exitCode = "0";
+    try {
+      await py.runPythonAsync(code);
+    } catch (e) {
+      exitCode = "1";
+      err.push(String(e && e.message ? e.message : e));
+    }
+    return {
+      ok: exitCode === "0",
+      exit_code: exitCode,
+      compiler: "pyodide (in-browser Python)",
+      stdout: out.join("\n"),
+      stderr: err.join("\n"),
+      elapsed_ms: Math.round(performance.now() - t0),
+    };
+  }
+
+  function runJsInSandbox(code, stdinText) {
+    return new Promise((resolve) => {
+      const t0 = performance.now();
+      const frame = document.createElement("iframe");
+      frame.sandbox = "allow-scripts";
+      frame.style.display = "none";
+      const runId = `js_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+      const safeStdin = JSON.stringify(String(stdinText || "").split(/\r?\n/));
+      const safeCode = JSON.stringify(String(code || ""));
+
+      const timer = setTimeout(() => {
+        window.removeEventListener("message", onMsg);
+        frame.remove();
+        resolve({ ok: false, exit_code: "timeout", compiler: "browser-js", stdout: "", stderr: "Timed out after 5s.", elapsed_ms: 5000 });
+      }, 5000);
+
+      function onMsg(ev) {
+        if (!ev.data || ev.data.runId !== runId) return;
+        clearTimeout(timer);
+        window.removeEventListener("message", onMsg);
+        frame.remove();
+        resolve({
+          ok: ev.data.ok,
+          exit_code: ev.data.ok ? "0" : "1",
+          compiler: "browser-js",
+          stdout: ev.data.stdout || "",
+          stderr: ev.data.stderr || "",
+          elapsed_ms: Math.round(performance.now() - t0),
+        });
+      }
+      window.addEventListener("message", onMsg);
+
+      frame.srcdoc = `<!doctype html><html><body><script>
+        (async () => {
+          const out = [], err = [];
+          const fmt = (a) => { try { return typeof a === "string" ? a : JSON.stringify(a); } catch { return String(a); } };
+          console.log = (...x) => out.push(x.map(fmt).join(" "));
+          console.info = console.log;
+          console.warn = (...x) => err.push(x.map(fmt).join(" "));
+          console.error = (...x) => err.push(x.map(fmt).join(" "));
+          const inputs = ${safeStdin}; let idx = 0;
+          window.prompt = () => (idx < inputs.length ? inputs[idx++] : "");
+          let ok = true;
+          try {
+            const AsyncFn = Object.getPrototypeOf(async function(){}).constructor;
+            const res = await (new AsyncFn(${safeCode}))();
+            if (res !== undefined) out.push(fmt(res));
+          } catch (e) {
+            ok = false;
+            err.push(e && e.stack ? e.stack.split("\\n").slice(0, 4).join("\\n") : String(e));
+          }
+          parent.postMessage({ runId: ${JSON.stringify(runId)}, ok, stdout: out.join("\\n"), stderr: err.join("\\n") }, "*");
+        })();
+      <\/script></body></html>`;
+      document.body.appendChild(frame);
+    });
+  }
 
   const CANVAS_LANG_ALIAS = {
     py: "python", python: "python", python3: "python",
@@ -4149,35 +4264,46 @@
     cvEls.codeView?.classList.toggle("hidden", !isCode);
     cvEls.frameWrap?.classList.toggle("hidden", isCode || activeCanvasMode !== "web");
     cvEls.termWrap?.classList.toggle("hidden", isCode || activeCanvasMode !== "term");
+    cvEls.sizeToggle?.classList.toggle("hidden", isCode || activeCanvasMode !== "web");
   }
 
   async function runCanvasCode() {
     if (!cvEls.output || !cvEls.runBtn) return;
-    if (!state.user) {
-      cvEls.modal?.classList.add("hidden");
-      openAuthModal("login", "Log in or sign up to run code in the live sandbox.");
-      return;
-    }
     const lang = cvEls.langSelect?.value || activeCanvasLang || "python";
+    const stdinText = cvEls.stdin?.value || "";
     cvEls.runBtn.disabled = true;
     cvEls.runBtn.textContent = "Running…";
     if (cvEls.exitBadge) cvEls.exitBadge.classList.add("hidden");
-    cvEls.output.textContent = `Running ${lang} in isolated sandbox…`;
+
     try {
-      const res = await fetch("/api/code/run", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          language: lang,
-          code: activeCanvasCode,
-          stdin: cvEls.stdin?.value || "",
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.detail || "Execution failed.");
+      let data;
+      if (lang === "python") {
+        cvEls.output.textContent = window._neuronPyodide
+          ? "Running Python in your browser…"
+          : "Loading Python engine (first run only, ~3–5s)…";
+        data = await runPythonInBrowser(activeCanvasCode, stdinText);
+      } else if (lang === "javascript") {
+        cvEls.output.textContent = "Running JavaScript in browser sandbox…";
+        data = await runJsInSandbox(activeCanvasCode, stdinText);
+      } else {
+        if (!state.user) {
+          cvEls.modal?.classList.add("hidden");
+          openAuthModal("login", "Log in or sign up to run compiled languages.");
+          return;
+        }
+        cvEls.output.textContent = `Running ${lang} in remote sandbox…`;
+        const res = await fetch("/api/code/run", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ language: lang, code: activeCanvasCode, stdin: stdinText }),
+        });
+        data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Execution failed.");
+      }
+
       const parts = [];
       if (data.compiler_error) parts.push(`[Compiler Error]\n${data.compiler_error.trim()}`);
-      if (data.compiler_message && !data.stdout && !data.compiler_error) parts.push(`[Compiler]\n${data.compiler_message.trim()}`);
+      if (data.compiler_message && !data.stdout && !data.compiler_error) parts.push(`[Status]\n${data.compiler_message.trim()}`);
       if (data.stdout) parts.push(data.stdout);
       if (data.stderr) parts.push(`[Stderr]\n${data.stderr.trim()}`);
       cvEls.output.textContent = parts.join("\n\n") || "(Program finished with no output)";
@@ -4243,10 +4369,10 @@
     }
     showCanvasTab("preview");
     cvEls.modal.classList.remove("hidden");
-    if (mapped && state.user) {
+    if (mapped && (state.user || mapped === "python" || mapped === "javascript")) {
       runCanvasCode();
     } else if (mapped && !state.user && cvEls.output) {
-      cvEls.output.textContent = "Log in or sign up to run code in the isolated sandbox.";
+      cvEls.output.textContent = "Log in or sign up to run compiled languages.";
     }
   }
 

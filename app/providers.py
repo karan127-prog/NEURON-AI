@@ -597,7 +597,9 @@ def _stream_gemini(
                 elapsed = time.perf_counter() - t_start
                 print(f"[NEURON] {target_model} failed in {elapsed:.2f}s (search={use_search}, think_low={include_thinking}): {msg[:350]}", flush=True)
                 if emitted_any:
-                    raise ProviderError(f"Gemini stream interrupted ({target_model}): {msg}") from e
+                    if "504" in msg or "DEADLINE_EXCEEDED" in msg or "timeout" in msg.lower():
+                        raise ProviderError("Response timed out mid-way — tap Regenerate to continue.") from e
+                    raise ProviderError(f"Connection interrupted ({target_model}). Tap Regenerate to retry.") from e
                 if include_thinking and _is_thinking_unsupported_error(msg):
                     _NO_THINKING_CFG_MODELS.add(target_model)
                     include_thinking = False

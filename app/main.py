@@ -672,12 +672,13 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.4.0"
-APP_UPDATE_NOTES = "Preview & Run button is now live for EVERY programming language!"
+APP_VERSION = "3.4.1"
+APP_UPDATE_NOTES = "Instant in-browser Python (Pyodide) & JavaScript runner — zero 403/502 errors!"
 APP_CHANGELOG = [
-    "Every code block now includes a Preview / Run button right next to Copy.",
-    "Instant sandboxed live preview for HTML, CSS, SVG & Markdown (Desktop/Mobile toggle).",
-    "Isolated remote execution via Wandbox for 30+ languages (Python, C, C++, Java, JS, TS, Go, Rust, SQL, Bash, PHP, Ruby, C#, Swift, R & more) with optional stdin input.",
+    "Python now executes directly inside your browser via Pyodide WebAssembly (real Python 3, supports input()/stdin, zero server blocks!).",
+    "JavaScript now executes instantaneously inside a sandboxed browser iframe (captures console.log & errors).",
+    "Multi-provider fallback (Judge0 CE → Wandbox) for C/C++/Java/Go/Rust/SQL/etc., plus cleaner Gemini timeout messages.",
+    "Hid Desktop/Mobile toggle when in code-runner Output mode.",
 ]
 
 
@@ -756,43 +757,97 @@ def api_auth_me(request: Request, response: Response) -> Dict[str, Any]:
     }
 
 
+_JUDGE0_LANG_IDS: Dict[str, int] = {
+    "python": 71, "py": 71, "python3": 71,
+    "c": 50, "cpp": 54, "c++": 54, "cc": 54, "cxx": 54,
+    "java": 62, "javascript": 63, "js": 63, "node": 63,
+    "typescript": 74, "ts": 74, "go": 60, "golang": 60,
+    "rust": 73, "rs": 73, "csharp": 51, "cs": 51, "c#": 51,
+    "php": 68, "ruby": 72, "rb": 72, "bash": 46, "sh": 46, "shell": 46,
+    "sql": 82, "sqlite": 82, "swift": 83, "r": 80, "lua": 64,
+    "perl": 85, "pl": 85, "scala": 81, "haskell": 61, "hs": 61,
+}
+
+
 @app.post("/api/code/run")
 def api_code_run(payload: CodeRunRequest, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
     import httpx
     lang_key = (payload.language or "").strip().lower()
+    j0_id = _JUDGE0_LANG_IDS.get(lang_key)
     compiler = _WANDBOX_COMPILERS.get(lang_key)
-    if not compiler:
+    if not j0_id and not compiler:
         raise HTTPException(
             status_code=400,
-            detail=f"Live execution isn't available for '{payload.language}' yet. Supported: Python, C, C++, Java, JS, TS, Go, Rust, C#, PHP, Ruby, Bash, SQL, Swift, R, Lua & more.",
+            detail=f"Live execution isn't available for '{payload.language}' yet. Python, JS, HTML, CSS & SVG run instantly in your browser!",
         )
-    t0 = time.perf_counter()
-    try:
-        with httpx.Client(timeout=20.0) as client:
-            r = client.post(
-                "https://wandbox.org/api/compile.json",
-                json={
-                    "compiler": compiler,
-                    "code": payload.code,
-                    "stdin": payload.stdin or "",
-                },
-            )
-            r.raise_for_status()
-            data = r.json()
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Sandbox runner unavailable right now: {str(e)[:120]}")
 
-    elapsed_ms = int((time.perf_counter() - t0) * 1000)
-    return {
-        "ok": str(data.get("status", "0")) == "0",
-        "exit_code": str(data.get("status", "")),
-        "compiler": compiler,
-        "stdout": str(data.get("program_output") or ""),
-        "stderr": str(data.get("program_error") or ""),
-        "compiler_error": str(data.get("compiler_error") or ""),
-        "compiler_message": str(data.get("compiler_message") or ""),
-        "elapsed_ms": elapsed_ms,
+    headers = {
+        "User-Agent": "Mozilla/5.0 (compatible; NEURON-AI/3.4; +https://neuron-ai-5c2w.onrender.com)",
+        "Accept": "application/json",
+        "Content-Type": "application/json",
     }
+    t0 = time.perf_counter()
+    errors: List[str] = []
+
+    # 1) Try Judge0 CE public sandbox
+    if j0_id:
+        try:
+            with httpx.Client(timeout=18.0) as client:
+                r = client.post(
+                    "https://ce.judge0.com/submissions/?base64_encoded=false&wait=true",
+                    headers=headers,
+                    json={
+                        "source_code": payload.code,
+                        "language_id": j0_id,
+                        "stdin": payload.stdin or "",
+                    },
+                )
+                if r.status_code < 400:
+                    d = r.json()
+                    status_id = int((d.get("status") or {}).get("id") or 0)
+                    return {
+                        "ok": status_id == 3,
+                        "exit_code": "0" if status_id == 3 else str(status_id or "1"),
+                        "compiler": f"judge0:{lang_key}",
+                        "stdout": str(d.get("stdout") or ""),
+                        "stderr": str(d.get("stderr") or ""),
+                        "compiler_error": str(d.get("compile_output") or ""),
+                        "compiler_message": str((d.get("status") or {}).get("description") or ""),
+                        "elapsed_ms": int((time.perf_counter() - t0) * 1000),
+                    }
+                errors.append(f"Judge0 HTTP {r.status_code}")
+        except Exception as e:
+            errors.append(f"Judge0 {type(e).__name__}")
+
+    # 2) Fallback: Wandbox public sandbox
+    if compiler:
+        try:
+            with httpx.Client(timeout=18.0) as client:
+                r = client.post(
+                    "https://wandbox.org/api/compile.json",
+                    headers=headers,
+                    json={"compiler": compiler, "code": payload.code, "stdin": payload.stdin or ""},
+                )
+                if r.status_code < 400:
+                    data = r.json()
+                    return {
+                        "ok": str(data.get("status", "0")) == "0",
+                        "exit_code": str(data.get("status", "")),
+                        "compiler": compiler,
+                        "stdout": str(data.get("program_output") or ""),
+                        "stderr": str(data.get("program_error") or ""),
+                        "compiler_error": str(data.get("compiler_error") or ""),
+                        "compiler_message": str(data.get("compiler_message") or ""),
+                        "elapsed_ms": int((time.perf_counter() - t0) * 1000),
+                    }
+                errors.append(f"Wandbox HTTP {r.status_code}")
+        except Exception as e:
+            errors.append(f"Wandbox {type(e).__name__}")
+
+    raise HTTPException(
+        status_code=502,
+        detail=f"Remote compiler sandbox for {payload.language} is temporarily unavailable ({', '.join(errors)}). Note: Python, JavaScript, HTML, CSS & SVG run directly inside your browser!",
+    )
 
 
 @app.post("/api/user/accept-update")
