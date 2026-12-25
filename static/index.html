@@ -14,7 +14,7 @@
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=23" />
+  <link rel="stylesheet" href="/static/styles.css?v=24" />
 </head>
 <body>
   <div id="drop-overlay" class="drop-overlay hidden">
@@ -150,6 +150,7 @@
           <span id="attached-count-pill" class="status-pill muted hidden">0 files</span>
         </div>
         <div class="topbar-right">
+          <button id="lock-chat-btn" class="text-btn hidden" type="button" title="Lock this private chat">🔒 Lock</button>
           <button id="export-md-btn" class="text-btn desktop-only" title="Export chat as Markdown">Export MD</button>
           <button id="export-pdf-btn" class="text-btn desktop-only" title="Export chat as PDF">Export PDF</button>
           <button id="open-files-btn" class="text-btn desktop-only">Files</button>
@@ -340,6 +341,14 @@
             <span class="dot"></span>
             <span id="privacy-text">Cloud API · Don't upload secrets on free tier</span>
           </div>
+
+          <div class="chat-lock-row">
+            <div>
+              <strong>🔒 Private Chat Lock PIN</strong>
+              <div id="chat-lock-status-text" class="field-help">No PIN set yet. Lock any chat so others on this account can't read it.</div>
+            </div>
+            <button id="chat-lock-pin-btn" type="button" class="btn btn-secondary btn-sm">Set PIN</button>
+          </div>
         </div>
 
         <!-- Tab 2: Knowledge Files -->
@@ -524,6 +533,37 @@
     </div>
   </div>
 
+  <!-- Private Chat Lock PIN Modal -->
+  <div id="pin-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pin-modal-title">
+    <div class="modal-backdrop" data-close="pin-modal"></div>
+    <div class="modal-card modal-pin">
+      <div class="modal-head">
+        <h2 id="pin-modal-title">🔒 Private Chat Lock</h2>
+        <button class="icon-btn ghost-btn" data-close="pin-modal">✕</button>
+      </div>
+      <form id="pin-form" class="modal-body">
+        <p id="pin-modal-sub" class="modal-note">Enter your PIN to continue.</p>
+        <div id="pin-current-group" class="form-group hidden">
+          <label for="pin-current-input">Current PIN</label>
+          <input id="pin-current-input" type="password" inputmode="numeric" class="input-text pin-input" placeholder="••••" autocomplete="off" />
+        </div>
+        <div class="form-group">
+          <label id="pin-main-label" for="pin-main-input">PIN</label>
+          <input id="pin-main-input" type="password" inputmode="numeric" class="input-text pin-input" placeholder="4–16 digits or chars" required autocomplete="off" />
+        </div>
+        <div id="pin-confirm-group" class="form-group hidden">
+          <label for="pin-confirm-input">Confirm PIN</label>
+          <input id="pin-confirm-input" type="password" inputmode="numeric" class="input-text pin-input" placeholder="Re-enter PIN" autocomplete="off" />
+        </div>
+        <div id="pin-error" class="settings-feedback err hidden"></div>
+        <div class="pane-foot" style="gap:8px;">
+          <button type="button" class="btn btn-secondary btn-sm" data-close="pin-modal">Cancel</button>
+          <button id="pin-submit-btn" type="submit" class="btn btn-primary btn-sm">Confirm</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Preview Modal -->
   <div id="preview-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" data-close="preview-modal"></div>
@@ -536,6 +576,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=23"></script>
+  <script src="/static/app.js?v=24"></script>
 </body>
 </html>

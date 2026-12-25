@@ -9,7 +9,15 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, Request
 
-from app.db import db_get_usage_today, db_is_signup_open, get_conn, hash_session_token, log_event
+from app.db import (
+    db_get_chat_lock_credentials,
+    db_get_usage_today,
+    db_is_signup_open,
+    db_set_chat_lock_credentials,
+    get_conn,
+    hash_session_token,
+    log_event,
+)
 
 SESSION_COOKIE_NAME = "neuron_session"
 SESSION_TTL_SECONDS = 14 * 24 * 3600  # 14 days
@@ -266,3 +274,30 @@ def require_admin(request: Request) -> Dict[str, Any]:
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin access required.")
     return user
+
+
+# ---------------------------------------------------------------------------
+# Private Chat Lock PIN Management
+# ---------------------------------------------------------------------------
+def has_chat_lock_pin(username: str) -> bool:
+    h, s = db_get_chat_lock_credentials(username)
+    return bool(h and s)
+
+
+def verify_chat_lock_pin(username: str, pin: str) -> bool:
+    h, s = db_get_chat_lock_credentials(username)
+    if not (h and s):
+        return False
+    return _verify_password(pin or "", h, s)
+
+
+def set_chat_lock_pin(username: str, new_pin: str, current_pin: Optional[str] = None) -> None:
+    clean_pin = (new_pin or "").strip()
+    if len(clean_pin) < 4 or len(clean_pin) > 16:
+        raise ValueError("Chat Lock PIN must be 4–16 digits or characters.")
+    if has_chat_lock_pin(username):
+        if not current_pin or not verify_chat_lock_pin(username, current_pin):
+            raise ValueError("Current Chat Lock PIN is incorrect.")
+    pin_hash, salt = _hash_password(clean_pin)
+    db_set_chat_lock_credentials(username, pin_hash, salt)
+    log_event(username, "chat_lock_pin_set", "updated private chat lock PIN")

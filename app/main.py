@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+import secrets
 import time
 import uuid
 from pathlib import Path
@@ -19,12 +20,15 @@ from app.auth import (
     admin_update_user,
     get_session_user,
     has_any_users,
+    has_chat_lock_pin,
     list_all_users,
     login_user,
     logout_token,
     register_user,
     require_admin,
     require_user,
+    set_chat_lock_pin,
+    verify_chat_lock_pin,
 )
 from app.charts import build_chart_spec_prompt, create_chart_png
 from app.config import DATA_DIR, STATIC_DIR, UPLOADS_DIR, get_public_status, get_settings, update_settings
@@ -39,10 +43,12 @@ from app.db import (
     db_get_creator,
     db_get_file,
     db_get_generated,
+    db_get_chat,
     db_get_memories,
     db_get_usage_today,
     db_get_user_daily_limit,
     db_insert_file,
+    db_is_chat_locked,
     db_is_signup_open,
     db_list_chats,
     db_list_files,
@@ -50,6 +56,7 @@ from app.db import (
     db_list_reminders,
     db_record_usage,
     db_replace_memories,
+    db_set_chat_locked,
     db_set_creator,
     db_set_signup_open,
     db_update_reminder,
@@ -404,6 +411,49 @@ class ChatUpsertRequest(BaseModel):
     messages: List[Dict[str, Any]] = Field(default_factory=list)
 
 
+class ChatLockPinRequest(BaseModel):
+    new_pin: str = Field(..., min_length=4, max_length=16)
+    current_pin: Optional[str] = None
+
+
+class ChatUnlockRequest(BaseModel):
+    pin: str = Field(..., min_length=1, max_length=32)
+
+
+# Ephemeral in-memory unlock tokens (auto-cleared on server restart)
+_UNLOCK_TOKENS: Dict[str, tuple[str, str, float]] = {}
+_UNLOCK_TTL_SECONDS = 30 * 60
+
+
+def _issue_unlock_token(username: str, chat_id: str) -> str:
+    now = time.time()
+    expired = [k for k, (_, _, exp) in _UNLOCK_TOKENS.items() if exp < now]
+    for k in expired:
+        _UNLOCK_TOKENS.pop(k, None)
+    token = secrets.token_urlsafe(24)
+    _UNLOCK_TOKENS[token] = (username, chat_id, now + _UNLOCK_TTL_SECONDS)
+    return token
+
+
+def _verify_unlock_token(token: Optional[str], username: str, chat_id: str) -> bool:
+    if not token:
+        return False
+    rec = _UNLOCK_TOKENS.get(token.strip())
+    if not rec:
+        return False
+    owner, cid, exp = rec
+    if exp < time.time():
+        _UNLOCK_TOKENS.pop(token.strip(), None)
+        return False
+    return owner == username and cid == chat_id
+
+
+def _revoke_chat_unlock(username: str, chat_id: str) -> None:
+    to_drop = [k for k, (u, c, _) in _UNLOCK_TOKENS.items() if u == username and c == chat_id]
+    for k in to_drop:
+        _UNLOCK_TOKENS.pop(k, None)
+
+
 def _check_user_quota(user: Dict[str, Any]) -> None:
     if user.get("role") == "admin":
         return
@@ -553,17 +603,87 @@ def api_delete_reminder(reminder_id: int, user: Dict[str, Any] = Depends(require
     return {"deleted": reminder_id}
 
 
+@app.get("/api/chat-lock/status")
+def api_chat_lock_status(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    return {"pin_set": has_chat_lock_pin(user["username"])}
+
+
+@app.post("/api/chat-lock/pin")
+def api_chat_lock_set_pin(
+    payload: ChatLockPinRequest,
+    user: Dict[str, Any] = Depends(require_user),
+) -> Dict[str, Any]:
+    try:
+        set_chat_lock_pin(user["username"], payload.new_pin, payload.current_pin)
+        return {"ok": True, "pin_set": True}
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 @app.get("/api/chats")
 def api_list_chats(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
-    return {"chats": db_list_chats(user["username"])}
+    return {
+        "chats": db_list_chats(user["username"], include_locked_content=False),
+        "pin_set": has_chat_lock_pin(user["username"]),
+    }
+
+
+@app.post("/api/chats/{chat_id}/lock")
+def api_lock_chat(chat_id: str, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    if not has_chat_lock_pin(user["username"]):
+        raise HTTPException(status_code=400, detail="Set a Chat Lock PIN first.")
+    ok = db_set_chat_locked(user["username"], chat_id, True)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Chat not found.")
+    _revoke_chat_unlock(user["username"], chat_id)
+    log_event(user["username"], "lock_chat", chat_id[:16])
+    return {"ok": True, "locked": True}
+
+
+@app.post("/api/chats/{chat_id}/unlock")
+def api_unlock_chat(
+    chat_id: str,
+    payload: ChatUnlockRequest,
+    user: Dict[str, Any] = Depends(require_user),
+) -> Dict[str, Any]:
+    if not has_chat_lock_pin(user["username"]):
+        raise HTTPException(status_code=400, detail="No Chat Lock PIN is set.")
+    if not verify_chat_lock_pin(user["username"], payload.pin):
+        log_event(user["username"], "unlock_chat_failed", chat_id[:16])
+        raise HTTPException(status_code=403, detail="Incorrect PIN.")
+    chat = db_get_chat(user["username"], chat_id)
+    if not chat:
+        raise HTTPException(status_code=404, detail="Chat not found.")
+    tok = _issue_unlock_token(user["username"], chat_id)
+    log_event(user["username"], "unlock_chat", chat_id[:16])
+    return {"chat": chat, "unlock_token": tok}
+
+
+@app.post("/api/chats/{chat_id}/remove-lock")
+def api_remove_chat_lock(
+    chat_id: str,
+    payload: ChatUnlockRequest,
+    user: Dict[str, Any] = Depends(require_user),
+) -> Dict[str, Any]:
+    if not verify_chat_lock_pin(user["username"], payload.pin):
+        raise HTTPException(status_code=403, detail="Incorrect PIN.")
+    ok = db_set_chat_locked(user["username"], chat_id, False)
+    if not ok:
+        raise HTTPException(status_code=404, detail="Chat not found.")
+    _revoke_chat_unlock(user["username"], chat_id)
+    log_event(user["username"], "remove_chat_lock", chat_id[:16])
+    return {"ok": True, "locked": False}
 
 
 @app.put("/api/chats/{chat_id}")
 def api_upsert_chat(
     chat_id: str,
     payload: ChatUpsertRequest,
+    request: Request,
     user: Dict[str, Any] = Depends(require_user),
 ) -> Dict[str, Any]:
+    unlock_tok = request.headers.get("X-Chat-Unlock-Token")
+    unlock_verified = _verify_unlock_token(unlock_tok, user["username"], chat_id)
     try:
         saved = db_upsert_chat(
             owner=user["username"],
@@ -572,6 +692,7 @@ def api_upsert_chat(
             messages=payload.messages,
             custom_title=payload.customTitle,
             pinned=payload.pinned,
+            unlock_verified=unlock_verified,
         )
         return {"chat": saved}
     except PermissionError as e:
@@ -581,13 +702,18 @@ def api_upsert_chat(
 @app.get("/api/chats/{chat_id}/export")
 def api_export_chat(
     chat_id: str,
+    request: Request,
     fmt: str = "md",
+    unlock: Optional[str] = None,
     user: Dict[str, Any] = Depends(require_user),
 ) -> Response:
-    chats = db_list_chats(user["username"])
-    chat = next((c for c in chats if c["id"] == chat_id), None)
+    chat = db_get_chat(user["username"], chat_id)
     if not chat:
         raise HTTPException(status_code=404, detail="Chat not found.")
+    if chat.get("locked"):
+        tok = unlock or request.headers.get("X-Chat-Unlock-Token")
+        if not _verify_unlock_token(tok, user["username"], chat_id):
+            raise HTTPException(status_code=403, detail="Unlock this private chat first to export it.")
 
     title = chat.get("title") or "NEURON AI Chat"
     slug = _safe_slug(title, "neuron_chat")
@@ -615,10 +741,20 @@ def api_export_chat(
 
 
 @app.delete("/api/chats/{chat_id}")
-def api_delete_chat(chat_id: str, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+def api_delete_chat(
+    chat_id: str,
+    request: Request,
+    user: Dict[str, Any] = Depends(require_user),
+) -> Dict[str, Any]:
+    is_locked = db_is_chat_locked(user["username"], chat_id)
+    if is_locked:
+        tok = request.headers.get("X-Chat-Unlock-Token")
+        if not _verify_unlock_token(tok, user["username"], chat_id):
+            raise HTTPException(status_code=403, detail="Unlock this private chat first to delete it.")
     deleted = db_delete_chat(user["username"], chat_id, is_admin=(user.get("role") == "admin"))
     if not deleted:
         raise HTTPException(status_code=404, detail="Chat not found.")
+    _revoke_chat_unlock(user["username"], chat_id)
     return {"deleted": chat_id}
 
 

@@ -57,6 +57,11 @@
     autoSpeak: false,
     signupOpen: true,
     chatFilter: "",
+    pinSet: false,
+    unlockedTokens: {},
+    pinModalMode: "unlock",
+    pinTargetChatId: null,
+    pinPendingLockChatId: null,
     reminders: [],
     shownReminderIds: new Set(),
     inVoiceCall: false,
@@ -85,6 +90,21 @@
     chatsCount: document.getElementById("chats-count"),
     exportMdBtn: document.getElementById("export-md-btn"),
     exportPdfBtn: document.getElementById("export-pdf-btn"),
+    lockChatBtn: document.getElementById("lock-chat-btn"),
+    chatLockStatusText: document.getElementById("chat-lock-status-text"),
+    chatLockPinBtn: document.getElementById("chat-lock-pin-btn"),
+    pinModal: document.getElementById("pin-modal"),
+    pinModalTitle: document.getElementById("pin-modal-title"),
+    pinModalSub: document.getElementById("pin-modal-sub"),
+    pinForm: document.getElementById("pin-form"),
+    pinCurrentGroup: document.getElementById("pin-current-group"),
+    pinCurrentInput: document.getElementById("pin-current-input"),
+    pinMainLabel: document.getElementById("pin-main-label"),
+    pinMainInput: document.getElementById("pin-main-input"),
+    pinConfirmGroup: document.getElementById("pin-confirm-group"),
+    pinConfirmInput: document.getElementById("pin-confirm-input"),
+    pinError: document.getElementById("pin-error"),
+    pinSubmitBtn: document.getElementById("pin-submit-btn"),
     reminderToast: document.getElementById("reminder-toast"),
     reminderToastText: document.getElementById("reminder-toast-text"),
     reminderToastClose: document.getElementById("reminder-toast-close"),
@@ -368,9 +388,102 @@
 
   function saveChats() {
     try {
-      localStorage.setItem(chatsKey(), JSON.stringify(state.chats.slice(0, 40)));
-      if (state.activeChatId) localStorage.setItem(activeChatKey(), state.activeChatId);
+      // NEVER persist locked chat titles or messages in browser localStorage!
+      const safe = state.chats.slice(0, 40).map((c) =>
+        c.locked
+          ? { id: c.id, title: "Locked Chat", customTitle: true, pinned: Boolean(c.pinned), locked: true, updatedAt: c.updatedAt, messages: [] }
+          : c
+      );
+      localStorage.setItem(chatsKey(), JSON.stringify(safe));
+      const activeObj = state.chats.find((c) => c.id === state.activeChatId);
+      if (state.activeChatId && (!activeObj || !activeObj.locked)) {
+        localStorage.setItem(activeChatKey(), state.activeChatId);
+      }
     } catch {}
+  }
+
+  function updateChatLockUI() {
+    if (els.chatLockStatusText && els.chatLockPinBtn) {
+      els.chatLockStatusText.textContent = state.pinSet
+        ? "PIN is active. Use 🔒 on any chat to hide it privately."
+        : "No PIN set yet. Lock any chat so others on this account can't read it.";
+      els.chatLockPinBtn.textContent = state.pinSet ? "Change PIN" : "Set PIN";
+    }
+    if (els.lockChatBtn) {
+      const active = state.chats.find((c) => c.id === state.activeChatId);
+      if (!active || !state.messages.length) {
+        els.lockChatBtn.classList.add("hidden");
+      } else {
+        els.lockChatBtn.classList.remove("hidden");
+        els.lockChatBtn.textContent = active.locked ? "🔒 Re-lock" : "🔒 Lock";
+      }
+    }
+  }
+
+  function openPinModal(mode, chatId = null) {
+    state.pinModalMode = mode;
+    state.pinTargetChatId = chatId;
+    els.pinError.classList.add("hidden");
+    els.pinCurrentInput.value = "";
+    els.pinMainInput.value = "";
+    els.pinConfirmInput.value = "";
+    els.pinCurrentGroup.classList.toggle("hidden", mode !== "change");
+    els.pinConfirmGroup.classList.toggle("hidden", mode !== "set" && mode !== "change");
+
+    if (mode === "set") {
+      els.pinModalTitle.textContent = "🔒 Set Chat Lock PIN";
+      els.pinModalSub.textContent = "Create a private PIN (4–16 digits/chars). It locks selected chats from anyone else using this account.";
+      els.pinMainLabel.textContent = "New PIN";
+      els.pinSubmitBtn.textContent = "Save PIN & Lock";
+    } else if (mode === "change") {
+      els.pinModalTitle.textContent = "🔑 Change Chat Lock PIN";
+      els.pinModalSub.textContent = "Enter your current PIN, then choose a new one.";
+      els.pinMainLabel.textContent = "New PIN";
+      els.pinSubmitBtn.textContent = "Update PIN";
+    } else if (mode === "remove-lock") {
+      els.pinModalTitle.textContent = "🗝 Remove Chat Lock";
+      els.pinModalSub.textContent = "Enter your PIN to make this chat normal again.";
+      els.pinMainLabel.textContent = "Chat Lock PIN";
+      els.pinSubmitBtn.textContent = "Remove Lock";
+    } else {
+      els.pinModalTitle.textContent = "🔒 Unlock Private Chat";
+      els.pinModalSub.textContent = "Enter your Chat Lock PIN to view this private conversation.";
+      els.pinMainLabel.textContent = "Chat Lock PIN";
+      els.pinSubmitBtn.textContent = "Unlock";
+    }
+    els.pinModal.classList.remove("hidden");
+    setTimeout(() => (mode === "change" ? els.pinCurrentInput : els.pinMainInput).focus(), 40);
+  }
+
+  async function lockChatById(chatId) {
+    const chat = state.chats.find((c) => c.id === chatId);
+    if (!chat) return;
+    if (!state.pinSet) {
+      state.pinPendingLockChatId = chatId;
+      openPinModal("set", chatId);
+      return;
+    }
+    await syncChatToServer(chat);
+    const res = await fetch(`/api/chats/${encodeURIComponent(chatId)}/lock`, { method: "POST" });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      alert(data.detail || "Could not lock chat.");
+      return;
+    }
+    delete state.unlockedTokens[chatId];
+    chat.locked = true;
+    chat.title = "Locked Chat";
+    chat.customTitle = true;
+    chat.messages = [];
+    if (state.activeChatId === chatId) {
+      state.activeChatId = null;
+      state.messages = [];
+      localStorage.removeItem(activeChatKey());
+    }
+    saveChats();
+    renderChatHistory();
+    renderMessages();
+    updateChatLockUI();
   }
 
   function deriveChatTitle(msgs) {
@@ -382,10 +495,14 @@
 
   async function syncChatToServer(chat) {
     if (!state.user || !chat || !chat.id) return;
+    const tok = state.unlockedTokens[chat.id];
+    if (chat.locked && !tok) return;
+    const headers = { "Content-Type": "application/json" };
+    if (tok) headers["X-Chat-Unlock-Token"] = tok;
     try {
       await fetch(`/api/chats/${encodeURIComponent(chat.id)}`, {
         method: "PUT",
-        headers: { "Content-Type": "application/json" },
+        headers,
         body: JSON.stringify({
           title: chat.title || "New Chat",
           customTitle: Boolean(chat.customTitle),
@@ -426,6 +543,7 @@
     }
     saveChats();
     renderChatHistory();
+    updateChatLockUI();
     syncChatToServer(chat);
   }
 
@@ -433,12 +551,14 @@
     state.chats = [];
     state.activeChatId = null;
     state.messages = [];
+    state.unlockedTokens = {};
     if (!state.user) return;
     try {
       const res = await fetch("/api/chats");
       if (res.ok) {
         const data = await res.json();
         state.chats = data.chats || [];
+        state.pinSet = Boolean(data.pin_set);
       }
     } catch {}
 
@@ -466,11 +586,12 @@
     }
 
     const activeId = localStorage.getItem(activeChatKey());
-    const active = state.chats.find((c) => c.id === activeId) || state.chats[0];
+    const active = state.chats.find((c) => c.id === activeId && !c.locked) || state.chats.find((c) => !c.locked);
     if (active) {
       state.activeChatId = active.id;
       state.messages = [...(active.messages || [])];
     }
+    updateChatLockUI();
     saveChats();
   }
 
@@ -480,8 +601,9 @@
     const filtered = q
       ? sorted.filter(
           (c) =>
-            (c.title || "").toLowerCase().includes(q) ||
-            (c.messages || []).some((m) => (m.content || "").toLowerCase().includes(q))
+            !(c.locked && !state.unlockedTokens[c.id]) &&
+            ((c.title || "").toLowerCase().includes(q) ||
+              (c.messages || []).some((m) => (m.content || "").toLowerCase().includes(q)))
         )
       : sorted;
 
@@ -492,11 +614,30 @@
     }
     els.chatHistoryList.innerHTML = "";
     for (const chat of filtered) {
+      const isHiddenLocked = Boolean(chat.locked && !state.unlockedTokens[chat.id]);
       const item = document.createElement("div");
-      item.className = `chat-item ${chat.id === state.activeChatId ? "active" : ""}`;
+      item.className = `chat-item ${chat.id === state.activeChatId ? "active" : ""}${isHiddenLocked ? " locked" : ""}`;
+      if (isHiddenLocked) {
+        item.innerHTML = `
+          <span class="chat-item-title">🔒 Locked Chat</span>
+          <div class="chat-item-actions">
+            <button class="unlock" type="button" title="Unlock private chat">Unlock</button>
+          </div>
+        `;
+        item.addEventListener("click", () => {
+          closeMobileDrawer();
+          openPinModal("unlock", chat.id);
+        });
+        els.chatHistoryList.appendChild(item);
+        continue;
+      }
+
+      const icon = chat.locked ? "🔓 " : chat.pinned ? "📌 " : "💬 ";
       item.innerHTML = `
-        <span class="chat-item-title" title="${escapeHtml(chat.title)}">${chat.pinned ? "📌 " : "💬 "}${escapeHtml(chat.title)}</span>
+        <span class="chat-item-title" title="${escapeHtml(chat.title)}">${icon}${escapeHtml(chat.title)}</span>
         <div class="chat-item-actions">
+          <button class="lock" type="button" title="${chat.locked ? "Re-lock chat" : "Lock private chat"}">🔒</button>
+          ${chat.locked ? '<button class="removelock" type="button" title="Remove lock permanently">🗝</button>' : ""}
           <button class="pin" type="button" title="${chat.pinned ? "Unpin" : "Pin"}">${chat.pinned ? "📍" : "📌"}</button>
           <button class="ren" type="button" title="Rename">✎</button>
           <button class="del" type="button" title="Delete">🗑</button>
@@ -511,7 +652,13 @@
         saveChats();
         renderChatHistory();
         renderMessages();
+        updateChatLockUI();
       });
+      item.querySelector(".lock").addEventListener("click", () => lockChatById(chat.id));
+      const rmLockBtn = item.querySelector(".removelock");
+      if (rmLockBtn) {
+        rmLockBtn.addEventListener("click", () => openPinModal("remove-lock", chat.id));
+      }
       item.querySelector(".pin").addEventListener("click", () => {
         chat.pinned = !chat.pinned;
         saveChats();
@@ -529,16 +676,25 @@
         }
       });
       item.querySelector(".del").addEventListener("click", async () => {
+        const tok = state.unlockedTokens[chat.id];
+        const delHeaders = tok ? { "X-Chat-Unlock-Token": tok } : {};
+        const dr = await fetch(`/api/chats/${encodeURIComponent(chat.id)}`, { method: "DELETE", headers: delHeaders });
+        if (!dr.ok) {
+          const data = await dr.json().catch(() => ({}));
+          alert(data.detail || "Could not delete chat.");
+          return;
+        }
+        delete state.unlockedTokens[chat.id];
         state.chats = state.chats.filter((c) => c.id !== chat.id);
-        fetch(`/api/chats/${encodeURIComponent(chat.id)}`, { method: "DELETE" }).catch(() => {});
         if (state.activeChatId === chat.id) {
-          const fallback = state.chats[0];
+          const fallback = state.chats.find((c) => !c.locked);
           state.activeChatId = fallback ? fallback.id : null;
           state.messages = fallback ? [...(fallback.messages || [])] : [];
         }
         saveChats();
         renderChatHistory();
         renderMessages();
+        updateChatLockUI();
       });
       els.chatHistoryList.appendChild(item);
     }
@@ -563,6 +719,7 @@
     localStorage.removeItem(activeChatKey());
     renderChatHistory();
     renderMessages();
+    updateChatLockUI();
     els.chatInput.focus();
   }
 
@@ -1853,14 +2010,18 @@
     state.messages = [];
     if (state.activeChatId) {
       const delId = state.activeChatId;
+      const tok = state.unlockedTokens[delId];
+      const headers = tok ? { "X-Chat-Unlock-Token": tok } : {};
       state.chats = state.chats.filter((c) => c.id !== delId);
-      fetch(`/api/chats/${encodeURIComponent(delId)}`, { method: "DELETE" }).catch(() => {});
+      fetch(`/api/chats/${encodeURIComponent(delId)}`, { method: "DELETE", headers }).catch(() => {});
+      delete state.unlockedTokens[delId];
       state.activeChatId = null;
       localStorage.removeItem(activeChatKey());
       saveChats();
       renderChatHistory();
     }
     renderMessages();
+    updateChatLockUI();
   });
 
   document.querySelectorAll(".starter-card").forEach((card) => {
@@ -1973,6 +2134,8 @@
     state.user = null;
     state.messages = [];
     state.chats = [];
+    state.unlockedTokens = {};
+    state.pinSet = false;
     state.files = [];
     state.selectedFileIds.clear();
     els.settingsModal.classList.add("hidden");
@@ -2025,10 +2188,101 @@
       alert("Start a chat first to export it!");
       return;
     }
-    window.location.href = `/api/chats/${encodeURIComponent(state.activeChatId)}/export?fmt=${fmt}`;
+    const tok = state.unlockedTokens[state.activeChatId];
+    const extra = tok ? `&unlock=${encodeURIComponent(tok)}` : "";
+    window.location.href = `/api/chats/${encodeURIComponent(state.activeChatId)}/export?fmt=${fmt}${extra}`;
   };
   els.exportMdBtn.addEventListener("click", () => exportActive("md"));
   els.exportPdfBtn.addEventListener("click", () => exportActive("pdf"));
+
+  els.lockChatBtn?.addEventListener("click", () => {
+    if (state.activeChatId) lockChatById(state.activeChatId);
+  });
+
+  els.chatLockPinBtn?.addEventListener("click", () => {
+    els.settingsModal.classList.add("hidden");
+    openPinModal(state.pinSet ? "change" : "set", null);
+  });
+
+  els.pinForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    els.pinError.classList.add("hidden");
+    const mode = state.pinModalMode;
+    const pin = els.pinMainInput.value.trim();
+    if (!pin) return;
+
+    els.pinSubmitBtn.disabled = true;
+    try {
+      if (mode === "set" || mode === "change") {
+        const confirmPin = els.pinConfirmInput.value.trim();
+        if (pin.length < 4 || pin.length > 16) throw new Error("PIN must be 4–16 digits or characters.");
+        if (pin !== confirmPin) throw new Error("PINs do not match.");
+        const body = { new_pin: pin };
+        if (mode === "change") body.current_pin = els.pinCurrentInput.value.trim();
+        const res = await fetch("/api/chat-lock/pin", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Could not save PIN.");
+        state.pinSet = true;
+        els.pinModal.classList.add("hidden");
+        updateChatLockUI();
+        if (mode === "set" && state.pinPendingLockChatId) {
+          const cid = state.pinPendingLockChatId;
+          state.pinPendingLockChatId = null;
+          await lockChatById(cid);
+        }
+        return;
+      }
+
+      if (mode === "remove-lock" && state.pinTargetChatId) {
+        const cid = state.pinTargetChatId;
+        const res = await fetch(`/api/chats/${encodeURIComponent(cid)}/remove-lock`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pin }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Incorrect PIN.");
+        const ch = state.chats.find((c) => c.id === cid);
+        if (ch) ch.locked = false;
+        delete state.unlockedTokens[cid];
+        els.pinModal.classList.add("hidden");
+        saveChats();
+        renderChatHistory();
+        updateChatLockUI();
+        return;
+      }
+
+      if (mode === "unlock" && state.pinTargetChatId) {
+        const cid = state.pinTargetChatId;
+        const res = await fetch(`/api/chats/${encodeURIComponent(cid)}/unlock`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pin }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Incorrect PIN.");
+        state.unlockedTokens[cid] = data.unlock_token;
+        const idx = state.chats.findIndex((c) => c.id === cid);
+        if (idx >= 0) state.chats[idx] = { ...data.chat, locked: true };
+        else state.chats.unshift({ ...data.chat, locked: true });
+        state.activeChatId = cid;
+        state.messages = [...((data.chat && data.chat.messages) || [])];
+        els.pinModal.classList.add("hidden");
+        renderChatHistory();
+        renderMessages();
+        updateChatLockUI();
+      }
+    } catch (err) {
+      els.pinError.textContent = err.message;
+      els.pinError.classList.remove("hidden");
+    } finally {
+      els.pinSubmitBtn.disabled = false;
+    }
+  });
 
   els.voiceCallBtn.addEventListener("click", startVoiceCall);
   els.voiceEndBtn.addEventListener("click", endVoiceCall);

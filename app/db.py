@@ -204,7 +204,10 @@ def init_db() -> None:
             )
             # Safe additive schema upgrades for existing neuron.db files
             _ensure_column(conn, "users", "daily_limit", "INTEGER NOT NULL DEFAULT 0")
+            _ensure_column(conn, "users", "chat_lock_hash", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, "users", "chat_lock_salt", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "chats", "pinned", "INTEGER NOT NULL DEFAULT 0")
+            _ensure_column(conn, "chats", "locked", "INTEGER NOT NULL DEFAULT 0")
             conn.commit()
             _migrate_legacy_json(conn)
         finally:
@@ -648,47 +651,149 @@ def db_replace_memories(username: str, items: List[str]) -> List[str]:
 
 
 # ---------------------------------------------------------------------------
+# Private Chat Lock PIN helpers (per user)
+# ---------------------------------------------------------------------------
+def db_get_chat_lock_credentials(username: str) -> tuple[str, str]:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            row = conn.execute(
+                "SELECT chat_lock_hash, chat_lock_salt FROM users WHERE username=?",
+                (username,),
+            ).fetchone()
+            if not row:
+                return "", ""
+            return str(row["chat_lock_hash"] or ""), str(row["chat_lock_salt"] or "")
+        finally:
+            conn.close()
+
+
+def db_set_chat_lock_credentials(username: str, lock_hash: str, lock_salt: str) -> None:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            conn.execute(
+                "UPDATE users SET chat_lock_hash=?, chat_lock_salt=? WHERE username=?",
+                (lock_hash, lock_salt, username),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+# ---------------------------------------------------------------------------
 # Encrypted Chats & Messages (per user)
 # ---------------------------------------------------------------------------
-def db_list_chats(owner: str) -> List[Dict[str, Any]]:
+def _load_chat_messages(conn: sqlite3.Connection, chat_id: str) -> List[Dict[str, Any]]:
+    msg_rows = conn.execute(
+        "SELECT role, content_enc, meta_json_enc, created_at FROM messages WHERE chat_id=? ORDER BY id ASC",
+        (chat_id,),
+    ).fetchall()
+    messages: List[Dict[str, Any]] = []
+    for mr in msg_rows:
+        try:
+            meta = json.loads(decrypt_text(mr["meta_json_enc"], "{}"))
+        except Exception:
+            meta = {}
+        messages.append(
+            {
+                "role": mr["role"],
+                "content": decrypt_text(mr["content_enc"], ""),
+                **meta,
+            }
+        )
+    return messages
+
+
+def db_list_chats(owner: str, include_locked_content: bool = False) -> List[Dict[str, Any]]:
     with _DB_LOCK:
         conn = get_conn()
         try:
             chat_rows = conn.execute(
-                "SELECT id, title_enc, custom_title, pinned, created_at, updated_at FROM chats WHERE owner=? ORDER BY pinned DESC, updated_at DESC LIMIT 80",
+                "SELECT id, title_enc, custom_title, pinned, locked, created_at, updated_at FROM chats WHERE owner=? ORDER BY pinned DESC, updated_at DESC LIMIT 80",
                 (owner,),
             ).fetchall()
             result: List[Dict[str, Any]] = []
             for cr in chat_rows:
-                msg_rows = conn.execute(
-                    "SELECT role, content_enc, meta_json_enc, created_at FROM messages WHERE chat_id=? ORDER BY id ASC",
-                    (cr["id"],),
-                ).fetchall()
-                messages: List[Dict[str, Any]] = []
-                for mr in msg_rows:
-                    try:
-                        meta = json.loads(decrypt_text(mr["meta_json_enc"], "{}"))
-                    except Exception:
-                        meta = {}
-                    messages.append(
+                is_locked = bool(cr["locked"])
+                if is_locked and not include_locked_content:
+                    result.append(
                         {
-                            "role": mr["role"],
-                            "content": decrypt_text(mr["content_enc"], ""),
-                            **meta,
+                            "id": cr["id"],
+                            "title": "Locked Chat",
+                            "customTitle": True,
+                            "pinned": bool(cr["pinned"]),
+                            "locked": True,
+                            "createdAt": int(cr["created_at"]) * 1000,
+                            "updatedAt": int(cr["updated_at"]) * 1000,
+                            "messages": [],
                         }
                     )
+                    continue
+                messages = _load_chat_messages(conn, cr["id"])
                 result.append(
                     {
                         "id": cr["id"],
                         "title": decrypt_text(cr["title_enc"], "New Chat"),
                         "customTitle": bool(cr["custom_title"]),
                         "pinned": bool(cr["pinned"]),
+                        "locked": is_locked,
                         "createdAt": int(cr["created_at"]) * 1000,
                         "updatedAt": int(cr["updated_at"]) * 1000,
                         "messages": messages,
                     }
                 )
             return result
+        finally:
+            conn.close()
+
+
+def db_get_chat(owner: str, chat_id: str) -> Optional[Dict[str, Any]]:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            cr = conn.execute(
+                "SELECT id, owner, title_enc, custom_title, pinned, locked, created_at, updated_at FROM chats WHERE id=? AND owner=?",
+                (chat_id, owner),
+            ).fetchone()
+            if not cr:
+                return None
+            return {
+                "id": cr["id"],
+                "title": decrypt_text(cr["title_enc"], "New Chat"),
+                "customTitle": bool(cr["custom_title"]),
+                "pinned": bool(cr["pinned"]),
+                "locked": bool(cr["locked"]),
+                "createdAt": int(cr["created_at"]) * 1000,
+                "updatedAt": int(cr["updated_at"]) * 1000,
+                "messages": _load_chat_messages(conn, cr["id"]),
+            }
+        finally:
+            conn.close()
+
+
+def db_is_chat_locked(owner: str, chat_id: str) -> Optional[bool]:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            row = conn.execute("SELECT locked FROM chats WHERE id=? AND owner=?", (chat_id, owner)).fetchone()
+            if not row:
+                return None
+            return bool(row["locked"])
+        finally:
+            conn.close()
+
+
+def db_set_chat_locked(owner: str, chat_id: str, locked: bool) -> bool:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            cur = conn.execute(
+                "UPDATE chats SET locked=? WHERE id=? AND owner=?",
+                (1 if locked else 0, chat_id, owner),
+            )
+            conn.commit()
+            return cur.rowcount > 0
         finally:
             conn.close()
 
@@ -700,6 +805,7 @@ def db_upsert_chat(
     messages: List[Dict[str, Any]],
     custom_title: bool = False,
     pinned: Optional[bool] = None,
+    unlock_verified: bool = False,
 ) -> Dict[str, Any]:
     now = int(time.time())
     clean_id = str(chat_id)[:64]
@@ -707,23 +813,29 @@ def db_upsert_chat(
     with _DB_LOCK:
         conn = get_conn()
         try:
-            existing = conn.execute("SELECT owner, created_at, pinned FROM chats WHERE id=?", (clean_id,)).fetchone()
+            existing = conn.execute(
+                "SELECT owner, created_at, pinned, locked FROM chats WHERE id=?",
+                (clean_id,),
+            ).fetchone()
             if existing and existing["owner"] != owner:
                 raise PermissionError("Cannot modify another user's chat.")
+            is_locked = bool(existing["locked"]) if existing else False
+            if is_locked and not unlock_verified:
+                raise PermissionError("This private chat is locked. Unlock it first.")
             created_at = int(existing["created_at"]) if existing else now
             final_pinned = (1 if pinned else 0) if pinned is not None else (int(existing["pinned"]) if existing else 0)
 
             conn.execute(
                 """
-                INSERT INTO chats (id, owner, title_enc, custom_title, pinned, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO chats (id, owner, title_enc, custom_title, pinned, locked, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     title_enc=excluded.title_enc,
                     custom_title=excluded.custom_title,
                     pinned=excluded.pinned,
                     updated_at=excluded.updated_at
                 """,
-                (clean_id, owner, encrypt_text(clean_title), 1 if custom_title else 0, final_pinned, created_at, now),
+                (clean_id, owner, encrypt_text(clean_title), 1 if custom_title else 0, final_pinned, 1 if is_locked else 0, created_at, now),
             )
             conn.execute("DELETE FROM messages WHERE chat_id=?", (clean_id,))
             for m in (messages or [])[-80:]:
@@ -741,7 +853,7 @@ def db_upsert_chat(
                     ),
                 )
             conn.commit()
-            return {"id": clean_id, "title": clean_title, "updatedAt": now * 1000}
+            return {"id": clean_id, "title": clean_title, "locked": is_locked, "updatedAt": now * 1000}
         finally:
             conn.close()
 

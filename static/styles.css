@@ -814,6 +814,31 @@ html, body {
   overflow: hidden;
 }
 .modal-wide { width: min(760px, 94vw); }
+.modal-pin { width: min(390px, 94vw); }
+
+.chat-lock-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-panel);
+  border: 1px solid var(--border);
+  font-size: 0.84rem;
+}
+
+.pin-input {
+  letter-spacing: 0.22em;
+  font-family: var(--font-mono);
+  text-align: center;
+  font-size: 1.05rem;
+}
+
+.chat-item.locked .chat-item-title {
+  color: var(--text-muted);
+  font-style: italic;
+}
 
 .modal-head {
   padding: 16px 22px;
