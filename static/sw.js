@@ -1,11 +1,11 @@
-const CACHE_NAME = "neuron-ai-shell-v28";
+const CACHE_NAME = "neuron-ai-shell-v29";
 const PRECACHE = [
   "/static/styles.css?v=51",
   "/static/app.js?v=51",
-  "/static/manifest.json",
+  "/static/manifest.json?v=47",
   "/static/icon.svg?v=47",
   "/static/icon-192.png?v=47",
-  "/static/icon-512.png",
+  "/static/icon-512.png?v=47",
 ];
 
 self.addEventListener("install", (e) => {
