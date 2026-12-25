@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import secrets
@@ -43,6 +44,8 @@ from app.oauth import (
 from app.charts import build_chart_spec_prompt, create_chart_png
 from app.config import DATA_DIR, STATIC_DIR, UPLOADS_DIR, get_public_status, get_settings, mask_secret, update_settings
 from app.db import (
+    db_get_guest_count,
+    db_consume_guest_message,
     db_add_memory,
     db_add_reminder,
     db_add_saved_message,
@@ -553,11 +556,39 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-APP_VERSION = "2.7.2"
-APP_UPDATE_NOTES = "Butter-smooth, flicker-free live reply streaming!"
+GUEST_COOKIE_NAME = "neuron_guest_id"
+GUEST_MSG_LIMIT = 4
+GUEST_IP_DAILY_LIMIT = 16
+
+
+def _hash_id(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _client_ip_hash(request: Request) -> str:
+    fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+    raw_ip = fwd or (request.client.host if request.client else "unknown")
+    return _hash_id(f"ip:{raw_ip}")
+
+
+def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
+    response.set_cookie(
+        key=GUEST_COOKIE_NAME,
+        value=raw_guest_id,
+        httponly=True,
+        samesite="lax",
+        max_age=30 * 86400,
+        expires=datetime.fromtimestamp(time.time() + 30 * 86400, tz=timezone.utc),
+        path="/",
+    )
+
+
+APP_VERSION = "2.8.0"
+APP_UPDATE_NOTES = "Try NEURON AI without login — 4 free guest messages before sign-in!"
 APP_CHANGELOG = [
-    "Fixed screen flickering while NEURON AI types replies by updating only the active message bubble in place.",
-    "Removed repeated slide-up animation replays during streaming.",
+    "Guests can now chat with NEURON AI right away for up to 4 free messages without logging in.",
+    "Server-enforced 4-message trial counter keeps accounts & API quota safe.",
+    "Clean 'free messages left' indicator appears below the composer when logged out.",
 ]
 
 
@@ -591,14 +622,24 @@ def serve_index() -> FileResponse:
 
 
 @app.get("/api/auth/me")
-def api_auth_me(request: Request) -> Dict[str, Any]:
+def api_auth_me(request: Request, response: Response) -> Dict[str, Any]:
     token = request.cookies.get(SESSION_COOKIE_NAME)
     user = get_session_user(token)
+    guest_used = 0
+    if not user:
+        raw_gid = (request.cookies.get(GUEST_COOKIE_NAME) or "").strip()
+        if not raw_gid:
+            raw_gid = secrets.token_urlsafe(24)
+            _set_guest_cookie(response, raw_gid)
+        guest_used = db_get_guest_count(_hash_id(f"g:{raw_gid}"))
     return {
         "authenticated": bool(user),
         "setup_required": not has_any_users(),
         "signup_open": db_is_signup_open(),
         "auth_providers": get_oauth_availability(),
+        "guest_limit": GUEST_MSG_LIMIT,
+        "guest_used": guest_used,
+        "guest_remaining": max(0, GUEST_MSG_LIMIT - guest_used),
         "user": user,
     }
 
@@ -1409,39 +1450,72 @@ def api_delete_generated(gen_id: str, user: Dict[str, Any] = Depends(require_use
 
 
 @app.post("/api/chat/stream")
-def api_chat_stream(payload: ChatRequest, user: Dict[str, Any] = Depends(require_user)) -> StreamingResponse:
-    _check_user_quota(user)
-    db_record_usage(user["username"], "chat")
+def api_chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse:
+    user = get_session_user(request.cookies.get(SESSION_COOKIE_NAME))
+    is_guest = user is None
+    guest_raw_id = ""
+    guest_remaining: Optional[int] = None
+    set_new_guest_cookie = False
+
+    if is_guest:
+        if payload.file_ids or payload.create_kind:
+            raise HTTPException(
+                status_code=401,
+                detail="Log in or sign up to upload files or create images & documents.",
+            )
+        guest_raw_id = (request.cookies.get(GUEST_COOKIE_NAME) or "").strip()
+        if not guest_raw_id:
+            guest_raw_id = secrets.token_urlsafe(24)
+            set_new_guest_cookie = True
+        allowed, used, _ = db_consume_guest_message(
+            _hash_id(f"g:{guest_raw_id}"),
+            _client_ip_hash(request),
+            max_per_guest=GUEST_MSG_LIMIT,
+            max_per_ip_day=GUEST_IP_DAILY_LIMIT,
+        )
+        if not allowed:
+            raise HTTPException(
+                status_code=401,
+                detail="You've used your 4 free messages. Log in or sign up to keep chatting — it's free!",
+            )
+        guest_remaining = max(0, GUEST_MSG_LIMIT - used)
+    else:
+        _check_user_quota(user)
+        db_record_usage(user["username"], "chat")
 
     attached_files: List[Dict[str, Any]] = []
-    for fid in payload.file_ids:
-        entry = db_get_file(fid)
-        if entry and _can_access_entry(entry, user):
-            attached_files.append(entry)
+    if not is_guest:
+        for fid in payload.file_ids:
+            entry = db_get_file(fid)
+            if entry and _can_access_entry(entry, user):
+                attached_files.append(entry)
 
-    # Smart Auto-Memory & Natural Reminders
-    auto_mem_fact = extract_auto_memory(payload.message)
+    # Smart Auto-Memory & Natural Reminders (signed-in users only)
     saved_mem_note = ""
-    if auto_mem_fact and db_add_memory(user["username"], auto_mem_fact):
-        saved_mem_note = auto_mem_fact
-        log_event(user["username"], "auto_memory", auto_mem_fact[:80])
+    if not is_guest:
+        auto_mem_fact = extract_auto_memory(payload.message)
+        if auto_mem_fact and db_add_memory(user["username"], auto_mem_fact):
+            saved_mem_note = auto_mem_fact
+            log_event(user["username"], "auto_memory", auto_mem_fact[:80])
 
-    reminder_info = extract_reminder_intent(payload.message)
-    if reminder_info:
-        r_text, r_due = reminder_info
-        rem = db_add_reminder(user["username"], r_text, r_due)
-        due_str = time.strftime("%I:%M %p, %d %b", time.localtime(r_due))
+        reminder_info = extract_reminder_intent(payload.message)
+        if reminder_info:
+            r_text, r_due = reminder_info
+            rem = db_add_reminder(user["username"], r_text, r_due)
+            due_str = time.strftime("%I:%M %p, %d %b", time.localtime(r_due))
 
-        def rem_event():
-            reply = f"⏰ Got it! I’ve set a reminder for **{due_str}**:\n\n> **{r_text}**\n\nI’ll notify you right here inside NEURON AI when it’s time! 😊"
-            yield json.dumps({"type": "reminder", "reminder": rem}, ensure_ascii=False) + "\n"
-            yield json.dumps({"type": "chunk", "text": reply}, ensure_ascii=False) + "\n"
-            yield json.dumps({"type": "done", "provider": "neuron", "model": "reminders", "sources": [], "web_sources": [], "ttft_ms": 5, "elapsed_ms": 5}, ensure_ascii=False) + "\n"
+            def rem_event():
+                reply = f"⏰ Got it! I’ve set a reminder for **{due_str}**:\n\n> **{r_text}**\n\nI’ll notify you right here inside NEURON AI when it’s time! 😊"
+                yield json.dumps({"type": "reminder", "reminder": rem}, ensure_ascii=False) + "\n"
+                yield json.dumps({"type": "chunk", "text": reply}, ensure_ascii=False) + "\n"
+                yield json.dumps({"type": "done", "provider": "neuron", "model": "reminders", "sources": [], "web_sources": [], "ttft_ms": 5, "elapsed_ms": 5}, ensure_ascii=False) + "\n"
 
-        return StreamingResponse(rem_event(), media_type="application/x-ndjson", headers={"Cache-Control": "no-cache"})
+            return StreamingResponse(rem_event(), media_type="application/x-ndjson", headers={"Cache-Control": "no-cache"})
 
-    create_kind = payload.create_kind if payload.create_kind in (set(KIND_META) | {"chart"}) else (
-        "chart" if detect_chart_intent(payload.message) else detect_creation_intent(payload.message)
+    create_kind = None if is_guest else (
+        payload.create_kind if payload.create_kind in (set(KIND_META) | {"chart"}) else (
+            "chart" if detect_chart_intent(payload.message) else detect_creation_intent(payload.message)
+        )
     )
     if create_kind:
         def gen_event():
@@ -1498,15 +1572,15 @@ def api_chat_stream(payload: ChatRequest, user: Dict[str, Any] = Depends(require
         web_sources: List[Dict[str, str]] = []
         web_context = ""
 
-        # URL & YouTube Summarizer (SSRF-safe!)
-        pasted_urls = extract_urls(payload.message, limit=2)
+        # URL & YouTube Summarizer (signed-in users only for SSRF/quota control)
+        pasted_urls = [] if is_guest else extract_urls(payload.message, limit=2)
         if pasted_urls:
             url_ctx, url_sources = fetch_url_context(pasted_urls)
             if url_ctx:
                 web_context = (web_context + "\n\n" + url_ctx).strip()
                 web_sources.extend(url_sources)
 
-        if not pasted_urls and payload.web_search and get_settings().get("TAVILY_API_KEY") and not should_skip_web_search(payload.message, has_files=bool(attached_files)):
+        if not is_guest and not pasted_urls and payload.web_search and get_settings().get("TAVILY_API_KEY") and not should_skip_web_search(payload.message, has_files=bool(attached_files)):
             t_ctx, t_sources = tavily_search(payload.message)
             if t_ctx:
                 web_context = (web_context + "\n\n" + t_ctx).strip()
@@ -1518,23 +1592,24 @@ def api_chat_stream(payload: ChatRequest, user: Dict[str, Any] = Depends(require
         lang = payload.language if payload.language in INDIAN_LANGUAGES else "en"
         vibe = payload.personality if payload.personality in {"friendly", "romantic", "professional", "concise"} else "friendly"
         cmode = payload.custom_mode if payload.custom_mode in CUSTOM_MODES else "general"
-        mem_text = _memory_prompt_text(user)
+        mem_text = "" if is_guest else _memory_prompt_text(user)
+        history_slice = [m.model_dump() for m in (payload.history[-6:] if is_guest else payload.history)]
         try:
             for ev in stream_reply(
                 provider=payload.provider,
                 model=payload.model,
                 message=payload.message,
-                history=[m.model_dump() for m in payload.history],
+                history=history_slice,
                 doc_context=doc_context,
                 attached_files=attached_files,
                 speed_mode=payload.speed_mode,
-                web_search=payload.web_search,
+                web_search=False if is_guest else payload.web_search,
                 web_context=web_context,
                 language=lang,
                 personality=vibe,
                 custom_mode=cmode,
                 memory_text=mem_text,
-                api_key_override=db_get_user_gemini_key(user["username"]),
+                api_key_override="" if is_guest else db_get_user_gemini_key(user["username"]),
             ):
                 if ev.get("model"):
                     used_model = ev["model"]
@@ -1548,24 +1623,24 @@ def api_chat_stream(payload: ChatRequest, user: Dict[str, Any] = Depends(require
                 yield json.dumps({"type": "chunk", "text": ev.get("text", "")}, ensure_ascii=False) + "\n"
 
             elapsed_ms = int((time.perf_counter() - t0) * 1000)
-            yield json.dumps(
-                {
-                    "type": "done",
-                    "provider": used_provider,
-                    "model": used_model,
-                    "sources": deduped_sources,
-                    "web_sources": web_sources[:6],
-                    "ttft_ms": ttft_ms or elapsed_ms,
-                    "elapsed_ms": elapsed_ms,
-                },
-                ensure_ascii=False,
-            ) + "\n"
+            done_payload: Dict[str, Any] = {
+                "type": "done",
+                "provider": used_provider,
+                "model": used_model,
+                "sources": deduped_sources,
+                "web_sources": web_sources[:6],
+                "ttft_ms": ttft_ms or elapsed_ms,
+                "elapsed_ms": elapsed_ms,
+            }
+            if is_guest:
+                done_payload["guest_remaining"] = guest_remaining
+            yield json.dumps(done_payload, ensure_ascii=False) + "\n"
         except ProviderError as e:
             yield json.dumps({"type": "error", "detail": str(e)}, ensure_ascii=False) + "\n"
         except Exception as e:
             yield json.dumps({"type": "error", "detail": f"Unexpected error: {e}"}, ensure_ascii=False) + "\n"
 
-    return StreamingResponse(
+    stream_resp = StreamingResponse(
         event_gen(),
         media_type="application/x-ndjson",
         headers={
@@ -1575,3 +1650,6 @@ def api_chat_stream(payload: ChatRequest, user: Dict[str, Any] = Depends(require
             "Connection": "keep-alive",
         },
     )
+    if set_new_guest_cookie and guest_raw_id:
+        _set_guest_cookie(stream_resp, guest_raw_id)
+    return stream_resp

@@ -255,6 +255,7 @@
     guestNewChatBtn: document.getElementById("guest-new-chat-btn"),
     guestImagesBtn: document.getElementById("guest-images-btn"),
     guestSettingsBtn: document.getElementById("guest-settings-btn"),
+    guestQuotaPill: document.getElementById("guest-quota-pill"),
     whatCanYouDoBtn: document.getElementById("what-can-you-do-btn"),
     userAvatar: document.getElementById("user-avatar"),
     userDisplayName: document.getElementById("user-display-name"),
@@ -579,6 +580,7 @@
   }
 
   function syncActiveChat() {
+    if (!state.user) return;
     if (!state.messages.length) return;
     let chat;
     if (!state.activeChatId) {
@@ -1522,6 +1524,10 @@
         const saveMsgBtn = row.querySelector(".save-msg-btn");
         if (saveMsgBtn) {
           saveMsgBtn.addEventListener("click", async () => {
+            if (!state.user) {
+              openAuthModal("login", "Log in or sign up to save messages.");
+              return;
+            }
             const res = await fetch("/api/saved", {
               method: "POST",
               headers: { "Content-Type": "application/json" },
@@ -1535,11 +1541,21 @@
         }
         const speakBtn = row.querySelector(".speak-btn");
         if (speakBtn) {
-          speakBtn.addEventListener("click", () => toggleSpeak(msg.content, idx));
+          speakBtn.addEventListener("click", () => {
+            if (!state.user) {
+              openAuthModal("login", "Log in or sign up to use voice playback.");
+              return;
+            }
+            toggleSpeak(msg.content, idx);
+          });
         }
         const mp3Btn = row.querySelector(".mp3-btn");
         if (mp3Btn) {
           mp3Btn.addEventListener("click", async () => {
+            if (!state.user) {
+              openAuthModal("login", "Log in or sign up to download voice MP3.");
+              return;
+            }
             mp3Btn.textContent = "…";
             try {
               const blob = await fetchTtsBlob(stripMarkdownForSpeech(msg.content).slice(0, 1200));
@@ -1596,8 +1612,8 @@
   }
 
   async function sendMessage(overrideText) {
-    if (!state.user) {
-      openAuthModal("login");
+    if (!state.user && typeof state.guestRemaining === "number" && state.guestRemaining <= 0) {
+      openAuthModal("login", "You've used your 4 free messages. Log in or sign up to keep chatting — it's free!");
       return;
     }
     if (state.busy) return;
@@ -1663,6 +1679,17 @@
         try {
           detail = (await res.json()).detail || detail;
         } catch {}
+        if (res.status === 401 && !state.user) {
+          state.guestRemaining = 0;
+          updateGuestQuotaUI();
+          state.messages.pop();
+          renderMessages();
+          els.chatInput.value = text;
+          setBusyUI(false);
+          state.abortCtrl = null;
+          openAuthModal("login", detail);
+          return;
+        }
         throw new Error(detail);
       }
 
@@ -1772,6 +1799,10 @@
             assistantMsg.webSources = evt.web_sources || [];
             assistantMsg.ttft_ms = evt.ttft_ms;
             assistantMsg.elapsed_ms = evt.elapsed_ms;
+            if (typeof evt.guest_remaining === "number") {
+              state.guestRemaining = evt.guest_remaining;
+              updateGuestQuotaUI();
+            }
           } else if (evt.type === "error") {
             streamError = evt.detail || "Stream failed";
           }
@@ -2055,14 +2086,30 @@
     });
   }
 
+  function updateGuestQuotaUI() {
+    if (!els.guestQuotaPill) return;
+    const rem = Math.max(0, typeof state.guestRemaining === "number" ? state.guestRemaining : 4);
+    const lim = state.guestLimit || 4;
+    if (rem === 0) {
+      els.guestQuotaPill.textContent = `0/${lim} free messages left · Log in to continue`;
+    } else if (rem === 1) {
+      els.guestQuotaPill.textContent = "1 free message left";
+    } else {
+      els.guestQuotaPill.textContent = `${rem} free messages left`;
+    }
+  }
+
   function updateGuestUI() {
     const isGuest = !state.user;
     document.querySelectorAll(".guest-only").forEach((el) => el.classList.toggle("hidden", !isGuest));
     document.querySelectorAll(".authed-only").forEach((el) => el.classList.toggle("hidden", isGuest));
     if (isGuest) {
-      els.mainPanel?.classList.add("home-empty");
-      els.welcomeView?.classList.remove("hidden");
-      els.messagesList?.classList.add("hidden");
+      updateGuestQuotaUI();
+      if (!state.messages.length) {
+        els.mainPanel?.classList.add("home-empty");
+        els.welcomeView?.classList.remove("hidden");
+        els.messagesList?.classList.add("hidden");
+      }
       els.setupBanner?.classList.add("hidden");
       els.lockChatBtn?.classList.add("hidden");
     }
@@ -2079,9 +2126,12 @@
     if (els.authSubmitBtn) els.authSubmitBtn.textContent = "Continue";
   }
 
-  function openAuthModal(mode = "login") {
+  function openAuthModal(mode = "login", customSubtitle = "") {
     closeMobileDrawer();
     setAuthMode(state.setupRequired ? "signup" : mode);
+    if (customSubtitle && els.authSubtitle) {
+      els.authSubtitle.textContent = customSubtitle;
+    }
     els.authScreen.classList.remove("hidden");
   }
 
@@ -2643,18 +2693,14 @@
   els.sidebarLoginBtn?.addEventListener("click", () => openAuthModal("login"));
   els.guestNewChatBtn?.addEventListener("click", () => {
     closeMobileDrawer();
+    state.messages = [];
+    renderMessages();
     els.chatInput?.focus();
   });
-  els.guestImagesBtn?.addEventListener("click", () => openAuthModal("login"));
+  els.guestImagesBtn?.addEventListener("click", () => openAuthModal("login", "Log in or sign up to create images and documents."));
   els.guestSettingsBtn?.addEventListener("click", () => openAuthModal("login"));
   els.whatCanYouDoBtn?.addEventListener("click", () => {
-    const prompt = "What can you do? Show me your key capabilities briefly.";
-    if (!state.user) {
-      els.chatInput.value = prompt;
-      openAuthModal("login");
-      return;
-    }
-    sendMessage(prompt);
+    sendMessage("What can you do? Show me your key capabilities briefly.");
   });
 
   document.querySelectorAll(".oauth-pill-btn, .oauth-btn").forEach((btn) => {
@@ -3446,6 +3492,8 @@
       const data = await res.json();
       state.setupRequired = Boolean(data.setup_required);
       state.signupOpen = data.signup_open !== false;
+      state.guestLimit = typeof data.guest_limit === "number" ? data.guest_limit : 4;
+      state.guestRemaining = typeof data.guest_remaining === "number" ? data.guest_remaining : state.guestLimit;
       if (data.authenticated && data.user) {
         state.user = data.user;
         await bootWorkspace();

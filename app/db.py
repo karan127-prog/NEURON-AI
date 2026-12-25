@@ -9,7 +9,7 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from cryptography.fernet import Fernet, InvalidToken
 
@@ -321,6 +321,14 @@ def init_db() -> None:
                     attempts INTEGER NOT NULL DEFAULT 0,
                     last_sent_at INTEGER NOT NULL
                 );
+
+                CREATE TABLE IF NOT EXISTS guest_usage (
+                    guest_id TEXT PRIMARY KEY,
+                    ip_hash TEXT NOT NULL,
+                    msg_count INTEGER NOT NULL DEFAULT 0,
+                    updated_at INTEGER NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS idx_guest_ip_time ON guest_usage(ip_hash, updated_at);
                 """
             )
             # Safe additive schema upgrades for existing neuron.db / Postgres DBs
@@ -1400,6 +1408,60 @@ def db_delete_generated(gen_id: str) -> Optional[Dict[str, Any]]:
             conn.execute("DELETE FROM generated_files WHERE id=?", (gen_id,))
             conn.commit()
             return entry
+        finally:
+            conn.close()
+
+
+def db_get_guest_count(guest_id: str) -> int:
+    if not guest_id:
+        return 0
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            row = conn.execute("SELECT msg_count FROM guest_usage WHERE guest_id=?", (guest_id,)).fetchone()
+            return int(row["msg_count"]) if row else 0
+        finally:
+            conn.close()
+
+
+def db_consume_guest_message(
+    guest_id: str,
+    ip_hash: str,
+    max_per_guest: int = 4,
+    max_per_ip_day: int = 16,
+) -> Tuple[bool, int, str]:
+    now = int(time.time())
+    day_ago = now - 86400
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            row = conn.execute("SELECT msg_count FROM guest_usage WHERE guest_id=?", (guest_id,)).fetchone()
+            used = int(row["msg_count"]) if row else 0
+            if used >= max_per_guest:
+                return False, used, "guest_limit"
+
+            ip_row = conn.execute(
+                "SELECT COALESCE(SUM(msg_count), 0) AS total FROM guest_usage WHERE ip_hash=? AND updated_at >= ?",
+                (ip_hash, day_ago),
+            ).fetchone()
+            ip_total = int(ip_row["total"] if ip_row else 0)
+            if ip_total >= max_per_ip_day:
+                return False, max_per_guest, "ip_limit"
+
+            new_used = used + 1
+            conn.execute(
+                """
+                INSERT INTO guest_usage (guest_id, ip_hash, msg_count, updated_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(guest_id) DO UPDATE SET
+                    msg_count = guest_usage.msg_count + 1,
+                    ip_hash = excluded.ip_hash,
+                    updated_at = excluded.updated_at
+                """,
+                (guest_id, ip_hash, new_used, now),
+            )
+            conn.commit()
+            return True, new_used, "ok"
         finally:
             conn.close()
 
