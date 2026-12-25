@@ -15,7 +15,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/png" href="/static/icon-192.png?v=47" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=47" />
-  <link rel="stylesheet" href="/static/styles.css?v=47" />
+  <link rel="stylesheet" href="/static/styles.css?v=48" />
 </head>
 <body>
   <!-- Native-style App Launch Splash Screen -->
@@ -976,11 +976,43 @@
         <div id="canvas-frame-wrap" class="canvas-frame-wrap">
           <iframe id="canvas-iframe" class="canvas-iframe" sandbox="allow-scripts" referrerpolicy="no-referrer" title="Sandboxed Code Preview"></iframe>
         </div>
+        <div id="canvas-terminal-wrap" class="canvas-terminal-wrap hidden">
+          <div class="canvas-term-bar">
+            <select id="canvas-lang-select" class="input-select canvas-lang-select" aria-label="Language">
+              <option value="python">Python</option>
+              <option value="javascript">JavaScript (Node)</option>
+              <option value="typescript">TypeScript</option>
+              <option value="c">C</option>
+              <option value="cpp">C++</option>
+              <option value="java">Java</option>
+              <option value="go">Go</option>
+              <option value="rust">Rust</option>
+              <option value="csharp">C#</option>
+              <option value="php">PHP</option>
+              <option value="ruby">Ruby</option>
+              <option value="bash">Bash</option>
+              <option value="sql">SQL (SQLite)</option>
+              <option value="swift">Swift</option>
+              <option value="r">R</option>
+              <option value="lua">Lua</option>
+              <option value="perl">Perl</option>
+              <option value="scala">Scala</option>
+              <option value="haskell">Haskell</option>
+              <option value="zig">Zig</option>
+            </select>
+            <span id="canvas-exit-badge" class="cite-pill hidden"></span>
+            <button id="canvas-run-btn" type="button" class="btn btn-primary btn-sm" style="margin-left:auto;">▶ Run Code</button>
+          </div>
+          <label for="canvas-stdin" class="canvas-label">Input (stdin, optional)</label>
+          <textarea id="canvas-stdin" rows="2" class="canvas-stdin" placeholder="Optional program input..."></textarea>
+          <label class="canvas-label">Output</label>
+          <pre id="canvas-output" class="canvas-output">Click "▶ Run Code" to execute in an isolated sandbox.</pre>
+        </div>
         <pre id="canvas-code-view" class="canvas-code-view hidden"><code id="canvas-code-text"></code></pre>
       </div>
     </div>
   </div>
 
-  <script src="/static/app.js?v=47"></script>
+  <script src="/static/app.js?v=48"></script>
 </body>
 </html>

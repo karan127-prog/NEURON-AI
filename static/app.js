@@ -310,12 +310,11 @@
       const safeCode = escapeHtml(cleanCode);
       const l = (lang || "").trim().toLowerCase();
       const label = lang ? `data-lang="${escapeHtml(lang)}"` : "";
-      const isPreviewable =
-        ["html", "htm", "svg"].includes(l) ||
+      const isWebPreview =
+        ["html", "htm", "svg", "css", "md", "markdown"].includes(l) ||
         /^\s*(<!doctype\s+html|<html[\s>]|<svg[\s>])/i.test(cleanCode);
-      const previewBtn = isPreviewable
-        ? `<button class="preview-code-btn" type="button" title="Run live preview">▶ Preview</button>`
-        : "";
+      const btnLabel = isWebPreview ? "▶ Preview" : "▶ Run";
+      const previewBtn = `<button class="preview-code-btn" type="button" title="${isWebPreview ? "Run live preview" : "Run or preview code"}">${btnLabel}</button>`;
       codeBlocks.push(
         `<pre><div class="code-actions">${previewBtn}<button class="copy-code-btn" type="button">Copy</button></div><code ${label}>${safeCode}</code></pre>`
       );
@@ -4087,14 +4086,22 @@
   els.newChatBtn?.addEventListener("click", () => closePersonalSpace(false));
 
   // ---------------------------------------------------------------------------
-  // Sandboxed Code Canvas Live Preview (HTML / SVG — zero access to app origin)
+  // Universal Code Canvas Preview & Isolated Runner (All Languages)
   // ---------------------------------------------------------------------------
   let activeCanvasCode = "";
+  let activeCanvasLang = "html";
+  let activeCanvasMode = "web"; // "web" | "term"
   const cvEls = {
     modal: document.getElementById("code-canvas-modal"),
     title: document.getElementById("canvas-title"),
     iframe: document.getElementById("canvas-iframe"),
     frameWrap: document.getElementById("canvas-frame-wrap"),
+    termWrap: document.getElementById("canvas-terminal-wrap"),
+    langSelect: document.getElementById("canvas-lang-select"),
+    exitBadge: document.getElementById("canvas-exit-badge"),
+    runBtn: document.getElementById("canvas-run-btn"),
+    stdin: document.getElementById("canvas-stdin"),
+    output: document.getElementById("canvas-output"),
     codeView: document.getElementById("canvas-code-view"),
     codeText: document.getElementById("canvas-code-text"),
     tabPreview: document.getElementById("canvas-tab-preview"),
@@ -4105,40 +4112,147 @@
     copyBtn: document.getElementById("canvas-copy-btn"),
   };
 
+  const CANVAS_LANG_ALIAS = {
+    py: "python", python: "python", python3: "python",
+    js: "javascript", javascript: "javascript", node: "javascript",
+    ts: "typescript", typescript: "typescript",
+    c: "c", cpp: "cpp", "c++": "cpp", cc: "cpp", cxx: "cpp",
+    java: "java", go: "go", golang: "go", rust: "rust", rs: "rust",
+    cs: "csharp", csharp: "csharp", "c#": "csharp",
+    php: "php", rb: "ruby", ruby: "ruby",
+    sh: "bash", bash: "bash", shell: "bash",
+    sql: "sql", sqlite: "sql", swift: "swift", r: "r",
+    lua: "lua", pl: "perl", perl: "perl", scala: "scala",
+    hs: "haskell", haskell: "haskell", zig: "zig",
+  };
+
   function wrapCanvasSrcdoc(rawCode, lang) {
     const trimmed = String(rawCode || "").trim();
-    if ((lang || "").toLowerCase() === "svg" || /^<svg[\s>]/i.test(trimmed)) {
+    const l = (lang || "").toLowerCase();
+    if (l === "svg" || /^<svg[\s>]/i.test(trimmed)) {
       return `<!doctype html><html><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#0a0a0a;">${trimmed}</body></html>`;
+    }
+    if (l === "css") {
+      return `<!doctype html><html><head><meta charset="utf-8"><style>${trimmed}</style></head><body style="font-family:system-ui,sans-serif;padding:24px;"><h2>CSS Preview</h2><p>Sample paragraph text.</p><button>Sample Button</button></body></html>`;
+    }
+    if (l === "md" || l === "markdown") {
+      return `<!doctype html><html><head><meta charset="utf-8"><style>body{background:#0a0a0a;color:#e5e5e5;font-family:system-ui,sans-serif;padding:24px;line-height:1.6;max-width:720px;margin:0 auto;}pre{background:#161616;padding:12px;border-radius:8px;overflow:auto;}</style></head><body>${renderMarkdown(trimmed)}</body></html>`;
     }
     if (/<!doctype\s+html|<html[\s>]/i.test(trimmed)) return trimmed;
     return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:16px;font-family:system-ui,sans-serif;">${trimmed}</body></html>`;
   }
 
-  function openCodeCanvas(code, lang = "html") {
-    activeCanvasCode = String(code || "");
-    if (!cvEls.modal || !cvEls.iframe) return;
-    if (cvEls.title) cvEls.title.textContent = `${(lang || "HTML").toUpperCase()} Live Preview`;
-    if (cvEls.codeText) cvEls.codeText.textContent = activeCanvasCode;
-    cvEls.iframe.srcdoc = wrapCanvasSrcdoc(activeCanvasCode, lang);
-    cvEls.frameWrap?.classList.remove("hidden");
-    cvEls.codeView?.classList.add("hidden");
-    cvEls.tabPreview?.classList.add("active");
-    cvEls.tabCode?.classList.remove("active");
-    cvEls.modal.classList.remove("hidden");
+  function showCanvasTab(tab) {
+    const isCode = tab === "code";
+    cvEls.tabPreview?.classList.toggle("active", !isCode);
+    cvEls.tabCode?.classList.toggle("active", isCode);
+    cvEls.codeView?.classList.toggle("hidden", !isCode);
+    cvEls.frameWrap?.classList.toggle("hidden", isCode || activeCanvasMode !== "web");
+    cvEls.termWrap?.classList.toggle("hidden", isCode || activeCanvasMode !== "term");
   }
 
-  cvEls.tabPreview?.addEventListener("click", () => {
-    cvEls.frameWrap?.classList.remove("hidden");
-    cvEls.codeView?.classList.add("hidden");
-    cvEls.tabPreview?.classList.add("active");
-    cvEls.tabCode?.classList.remove("active");
-  });
-  cvEls.tabCode?.addEventListener("click", () => {
-    cvEls.frameWrap?.classList.add("hidden");
-    cvEls.codeView?.classList.remove("hidden");
-    cvEls.tabPreview?.classList.remove("active");
-    cvEls.tabCode?.classList.add("active");
-  });
+  async function runCanvasCode() {
+    if (!cvEls.output || !cvEls.runBtn) return;
+    if (!state.user) {
+      cvEls.modal?.classList.add("hidden");
+      openAuthModal("login", "Log in or sign up to run code in the live sandbox.");
+      return;
+    }
+    const lang = cvEls.langSelect?.value || activeCanvasLang || "python";
+    cvEls.runBtn.disabled = true;
+    cvEls.runBtn.textContent = "Running…";
+    if (cvEls.exitBadge) cvEls.exitBadge.classList.add("hidden");
+    cvEls.output.textContent = `Running ${lang} in isolated sandbox…`;
+    try {
+      const res = await fetch("/api/code/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          language: lang,
+          code: activeCanvasCode,
+          stdin: cvEls.stdin?.value || "",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Execution failed.");
+      const parts = [];
+      if (data.compiler_error) parts.push(`[Compiler Error]\n${data.compiler_error.trim()}`);
+      if (data.compiler_message && !data.stdout && !data.compiler_error) parts.push(`[Compiler]\n${data.compiler_message.trim()}`);
+      if (data.stdout) parts.push(data.stdout);
+      if (data.stderr) parts.push(`[Stderr]\n${data.stderr.trim()}`);
+      cvEls.output.textContent = parts.join("\n\n") || "(Program finished with no output)";
+      if (cvEls.exitBadge) {
+        cvEls.exitBadge.textContent = `Exit ${data.exit_code || "0"} · ${data.elapsed_ms || 0}ms`;
+        cvEls.exitBadge.classList.remove("hidden");
+      }
+    } catch (err) {
+      cvEls.output.textContent = `Error: ${err.message}`;
+    } finally {
+      cvEls.runBtn.disabled = false;
+      cvEls.runBtn.textContent = "▶ Run Code";
+    }
+  }
+
+  function openCodeCanvas(code, lang = "html") {
+    activeCanvasCode = String(code || "");
+    const rawLang = (lang || "").trim().toLowerCase();
+    activeCanvasLang = rawLang || "text";
+    if (!cvEls.modal) return;
+    if (cvEls.codeText) cvEls.codeText.textContent = activeCanvasCode;
+
+    const isWeb =
+      ["html", "htm", "svg", "css", "md", "markdown"].includes(rawLang) ||
+      /^\s*(<!doctype\s+html|<html[\s>]|<svg[\s>])/i.test(activeCanvasCode);
+    const isJson = rawLang === "json";
+
+    if (isWeb && cvEls.iframe) {
+      activeCanvasMode = "web";
+      if (cvEls.title) cvEls.title.textContent = `${(rawLang || "HTML").toUpperCase()} Live Preview`;
+      if (cvEls.tabPreview) cvEls.tabPreview.textContent = "Preview";
+      cvEls.iframe.srcdoc = wrapCanvasSrcdoc(activeCanvasCode, rawLang);
+      showCanvasTab("preview");
+      cvEls.modal.classList.remove("hidden");
+      return;
+    }
+
+    activeCanvasMode = "term";
+    if (cvEls.tabPreview) cvEls.tabPreview.textContent = isJson ? "Formatted" : "Output";
+    if (cvEls.title) cvEls.title.textContent = `${(rawLang || "Code").toUpperCase()} Runner`;
+    if (cvEls.stdin) cvEls.stdin.value = "";
+    if (cvEls.exitBadge) cvEls.exitBadge.classList.add("hidden");
+
+    if (isJson && cvEls.output) {
+      try {
+        cvEls.output.textContent = JSON.stringify(JSON.parse(activeCanvasCode), null, 2);
+      } catch (e) {
+        cvEls.output.textContent = `Invalid JSON: ${e.message}\n\n${activeCanvasCode}`;
+      }
+      showCanvasTab("preview");
+      cvEls.modal.classList.remove("hidden");
+      return;
+    }
+
+    const mapped = CANVAS_LANG_ALIAS[rawLang];
+    if (mapped && cvEls.langSelect) {
+      cvEls.langSelect.value = mapped;
+    }
+    if (cvEls.output) {
+      cvEls.output.textContent = mapped
+        ? `Ready to run ${mapped}. Starting…`
+        : "Pick a language from the dropdown above and click '▶ Run Code'.";
+    }
+    showCanvasTab("preview");
+    cvEls.modal.classList.remove("hidden");
+    if (mapped && state.user) {
+      runCanvasCode();
+    } else if (mapped && !state.user && cvEls.output) {
+      cvEls.output.textContent = "Log in or sign up to run code in the isolated sandbox.";
+    }
+  }
+
+  cvEls.tabPreview?.addEventListener("click", () => showCanvasTab("preview"));
+  cvEls.tabCode?.addEventListener("click", () => showCanvasTab("code"));
+  cvEls.runBtn?.addEventListener("click", runCanvasCode);
   cvEls.sizeDesktop?.addEventListener("click", () => {
     cvEls.iframe?.classList.remove("mobile-width");
     cvEls.sizeDesktop?.classList.add("active");
@@ -4150,7 +4264,11 @@
     cvEls.sizeDesktop?.classList.remove("active");
   });
   cvEls.refreshBtn?.addEventListener("click", () => {
-    if (cvEls.iframe) cvEls.iframe.srcdoc = wrapCanvasSrcdoc(activeCanvasCode, "html");
+    if (activeCanvasMode === "web" && cvEls.iframe) {
+      cvEls.iframe.srcdoc = wrapCanvasSrcdoc(activeCanvasCode, activeCanvasLang);
+    } else {
+      runCanvasCode();
+    }
   });
   cvEls.copyBtn?.addEventListener("click", async () => {
     await navigator.clipboard.writeText(activeCanvasCode);

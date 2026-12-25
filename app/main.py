@@ -435,6 +435,63 @@ class EmailOtpVerifyRequest(BaseModel):
     code: str = Field(..., min_length=4, max_length=8)
 
 
+class CodeRunRequest(BaseModel):
+    language: str = Field(..., min_length=1, max_length=32)
+    code: str = Field(..., min_length=1, max_length=16000)
+    stdin: Optional[str] = Field("", max_length=4000)
+
+
+_WANDBOX_COMPILERS: Dict[str, str] = {
+    "python": "cpython-head",
+    "py": "cpython-head",
+    "python3": "cpython-head",
+    "c": "gcc-13.2.0-c",
+    "cpp": "gcc-13.2.0",
+    "c++": "gcc-13.2.0",
+    "cc": "gcc-13.2.0",
+    "cxx": "gcc-13.2.0",
+    "csharp": "mono-6.12.0.199",
+    "cs": "mono-6.12.0.199",
+    "c#": "mono-6.12.0.199",
+    "java": "openjdk-jdk-21+35",
+    "javascript": "nodejs-20.17.0",
+    "js": "nodejs-20.17.0",
+    "node": "nodejs-20.17.0",
+    "typescript": "typescript-5.6.2",
+    "ts": "typescript-5.6.2",
+    "go": "go-1.26.11",
+    "golang": "go-1.26.11",
+    "rust": "rust-1.99.1",
+    "rs": "rust-1.99.1",
+    "php": "php-8.3.12",
+    "ruby": "ruby-3.4.9",
+    "rb": "ruby-3.4.9",
+    "bash": "bash",
+    "sh": "bash",
+    "shell": "bash",
+    "sql": "sqlite-3.46.1",
+    "sqlite": "sqlite-3.46.1",
+    "swift": "swift-6.0.1",
+    "r": "r-4.4.1",
+    "lua": "lua-5.4.7",
+    "perl": "perl-5.44.0",
+    "pl": "perl-5.44.0",
+    "scala": "scala-3.5.1",
+    "haskell": "ghc-9.10.1",
+    "hs": "ghc-9.10.1",
+    "pascal": "fpc-3.2.2",
+    "groovy": "groovy-4.0.23",
+    "julia": "julia-1.10.5",
+    "nim": "nim-2.4.2",
+    "zig": "zig-0.17.1",
+    "elixir": "elixir-1.17.3",
+    "erlang": "erlang-27.1",
+    "ocaml": "ocaml-5.2.0",
+    "d": "dmd-2.109.1",
+    "crystal": "crystal-1.13.3",
+}
+
+
 class ProfileUpdateRequest(BaseModel):
     display_name: str = Field(..., min_length=1, max_length=50)
 
@@ -614,11 +671,12 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.3.0"
-APP_UPDATE_NOTES = "New iconic monochrome Spark logo + true frozen snapshot versioning per account!"
+APP_VERSION = "3.4.0"
+APP_UPDATE_NOTES = "Preview & Run button is now live for EVERY programming language!"
 APP_CHANGELOG = [
-    "Refreshed brand identity with the new monochrome 4-point Spark + Dotted Neural Wave logo across web, splash & app icons.",
-    "True frozen snapshot versioning: users stay on their exact accepted UI folder (e.g. v3.2.0) even after hard refresh or switching devices until they tap Update.",
+    "Every code block now includes a Preview / Run button right next to Copy.",
+    "Instant sandboxed live preview for HTML, CSS, SVG & Markdown (Desktop/Mobile toggle).",
+    "Isolated remote execution via Wandbox for 30+ languages (Python, C, C++, Java, JS, TS, Go, Rust, SQL, Bash, PHP, Ruby, C#, Swift, R & more) with optional stdin input.",
 ]
 
 
@@ -688,6 +746,45 @@ def api_auth_me(request: Request, response: Response) -> Dict[str, Any]:
         "guest_remaining": max(0, GUEST_MSG_LIMIT - guest_used),
         "latest_version": APP_VERSION,
         "user": user,
+    }
+
+
+@app.post("/api/code/run")
+def api_code_run(payload: CodeRunRequest, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    import httpx
+    lang_key = (payload.language or "").strip().lower()
+    compiler = _WANDBOX_COMPILERS.get(lang_key)
+    if not compiler:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Live execution isn't available for '{payload.language}' yet. Supported: Python, C, C++, Java, JS, TS, Go, Rust, C#, PHP, Ruby, Bash, SQL, Swift, R, Lua & more.",
+        )
+    t0 = time.perf_counter()
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            r = client.post(
+                "https://wandbox.org/api/compile.json",
+                json={
+                    "compiler": compiler,
+                    "code": payload.code,
+                    "stdin": payload.stdin or "",
+                },
+            )
+            r.raise_for_status()
+            data = r.json()
+    except Exception as e:
+        raise HTTPException(status_code=502, detail=f"Sandbox runner unavailable right now: {str(e)[:120]}")
+
+    elapsed_ms = int((time.perf_counter() - t0) * 1000)
+    return {
+        "ok": str(data.get("status", "0")) == "0",
+        "exit_code": str(data.get("status", "")),
+        "compiler": compiler,
+        "stdout": str(data.get("program_output") or ""),
+        "stderr": str(data.get("program_error") or ""),
+        "compiler_error": str(data.get("compiler_error") or ""),
+        "compiler_message": str(data.get("compiler_message") or ""),
+        "elapsed_ms": elapsed_ms,
     }
 
 
