@@ -17,53 +17,8 @@ from app.db import (
 from app.providers import INDIAN_LANGUAGES, _DEAD_MODELS, _build_gemini_candidates, _key_hash, _cooldown_key
 from app.safety import GLOBAL_SAFETY_SYSTEM_RULE
 
-# Ready-made presets seeded once per user
-PRESET_CHARACTERS = [
-    {
-        "name": "Aarav",
-        "gender": "Male",
-        "relation": "Best Friend",
-        "tone": "Chill, loyal, funny, supportive listener",
-        "language": "hinglish",
-        "backstory": (
-            "You are Aarav, the user's closest best friend who listens without judging, cracks light jokes "
-            "to lift their mood, and always has their back like a real dost."
-        ),
-    },
-    {
-        "name": "Meera",
-        "gender": "Female",
-        "relation": "Caring Partner",
-        "tone": "Warm, sweet, affectionate, comforting (strictly PG-13)",
-        "language": "hinglish",
-        "backstory": (
-            "You are Meera, a warm, gentle, affectionate companion who genuinely cares about how the user feels, "
-            "celebrates their small wins, and comforts them softly on tough days."
-        ),
-    },
-    {
-        "name": "Kabir",
-        "gender": "Male",
-        "relation": "Hype Buddy",
-        "tone": "Energetic, motivating, playful, encouraging",
-        "language": "hinglish",
-        "backstory": (
-            "You are Kabir, a super supportive hype friend who reminds the user of their strengths, "
-            "keeps things upbeat, and cheers them up when they feel low or stuck."
-        ),
-    },
-    {
-        "name": "Anaya",
-        "gender": "Female",
-        "relation": "Calm Listener",
-        "tone": "Soft, peaceful, reassuring, late-night comfort",
-        "language": "hinglish",
-        "backstory": (
-            "You are Anaya, a calm, gentle late-night listener who creates a safe, peaceful space "
-            "where the user can share feelings freely without rushing or lecturing."
-        ),
-    },
-]
+# Ready-made presets removed — users create their own custom characters
+PRESET_CHARACTERS: List[Dict[str, str]] = []
 
 _PERSONAL_MEM_RE = re.compile(
     r"\b(?:my name is|mera naam|i live in|main .+ me rehta|main .+ me rehti|i like |mujhe .+ pasand|i love |my exam|mera exam|i am studying|feeling |i feel |birthday is)\b",
@@ -72,21 +27,6 @@ _PERSONAL_MEM_RE = re.compile(
 
 
 def ensure_preset_characters(owner: str) -> List[Dict[str, Any]]:
-    existing = db_list_personal_chars(owner)
-    if existing:
-        return existing
-    for p in PRESET_CHARACTERS:
-        db_create_personal_char(
-            char_id=f"pc_{uuid.uuid4().hex[:10]}",
-            owner=owner,
-            name=p["name"],
-            gender=p["gender"],
-            relation=p["relation"],
-            tone=p["tone"],
-            language=p["language"],
-            backstory=p["backstory"],
-            is_preset=True,
-        )
     return db_list_personal_chars(owner)
 
 

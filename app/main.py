@@ -611,12 +611,11 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.1.0"
-APP_UPDATE_NOTES = "Personal Space now opens in its own password-protected full window with a left roleplay chat sidebar!"
+APP_VERSION = "3.1.1"
+APP_UPDATE_NOTES = "Personal Space now focuses purely on your own custom characters!"
 APP_CHANGELOG = [
-    "Password/PIN gate required every time you enter Personal Space (server-verified unlock token).",
-    "Personal Space now opens as a completely separate full-screen window inside NEURON AI.",
-    "Dedicated left sidebar shows every roleplay chat in order with message previews, search, and '+ New Character'.",
+    "Removed ready-made preset characters — create your own custom companions anytime.",
+    "Existing chats (if any) stay safe.",
 ]
 
 

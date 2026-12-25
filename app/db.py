@@ -1526,6 +1526,12 @@ def db_list_personal_chars(owner: str) -> List[Dict[str, Any]]:
     with _DB_LOCK:
         conn = get_conn()
         try:
+            # Remove untouched legacy preset characters safely (preserves any chats already started)
+            conn.execute(
+                "DELETE FROM personal_characters WHERE owner=? AND is_preset=1 AND id NOT IN (SELECT character_id FROM personal_messages WHERE owner=?)",
+                (owner, owner),
+            )
+            conn.commit()
             rows = conn.execute(
                 "SELECT * FROM personal_characters WHERE owner=? ORDER BY is_preset DESC, created_at ASC",
                 (owner,),
