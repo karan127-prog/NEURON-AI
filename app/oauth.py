@@ -157,10 +157,11 @@ def exchange_oauth_code(provider: str, code: str, redirect_uri: str, code_verifi
             )
             info_r.raise_for_status()
             info = info_r.json()
+            verified_email = str(info.get("email") or "").strip().lower() if info.get("email_verified") else ""
             return {
                 "provider": "google",
                 "oauth_id": str(info.get("sub") or ""),
-                "email": str(info.get("email") or "").strip().lower(),
+                "email": verified_email,
                 "display_name": str(info.get("name") or info.get("given_name") or "Google User").strip()[:60],
             }
 
@@ -181,18 +182,17 @@ def exchange_oauth_code(provider: str, code: str, redirect_uri: str, code_verifi
                 raise ValueError("GitHub did not return an access token.")
             headers = {"Authorization": f"Bearer {access_token}", "Accept": "application/vnd.github+json"}
             info = client.get("https://api.github.com/user", headers=headers).json()
-            email = str(info.get("email") or "").strip().lower()
-            if not email:
-                try:
-                    emails = client.get("https://api.github.com/user/emails", headers=headers).json()
-                    if isinstance(emails, list):
-                        primary = next((e for e in emails if e.get("primary") and e.get("verified")), None)
-                        first = emails[0] if emails else None
-                        chosen = primary or first
-                        if chosen:
-                            email = str(chosen.get("email") or "").strip().lower()
-                except Exception:
-                    pass
+            email = ""
+            try:
+                emails = client.get("https://api.github.com/user/emails", headers=headers).json()
+                if isinstance(emails, list):
+                    primary = next((e for e in emails if e.get("primary") and e.get("verified")), None)
+                    any_verified = next((e for e in emails if e.get("verified")), None)
+                    chosen = primary or any_verified
+                    if chosen:
+                        email = str(chosen.get("email") or "").strip().lower()
+            except Exception:
+                pass
             return {
                 "provider": "github",
                 "oauth_id": str(info.get("id") or ""),

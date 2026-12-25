@@ -42,6 +42,7 @@ ALLOWED_ENV_KEYS = {
     "SMTP_PORT",
     "SMTP_USER",
     "SMTP_PASS",
+    "ADMIN_EMAIL",
 }
 
 DEFAULT_OPENAI_COMPAT_URL = "https://integrate.api.nvidia.com/v1"
@@ -96,6 +97,7 @@ def get_settings() -> Dict[str, str]:
         "SMTP_PORT": os.getenv("SMTP_PORT", "465").strip() or "465",
         "SMTP_USER": os.getenv("SMTP_USER", "").strip(),
         "SMTP_PASS": os.getenv("SMTP_PASS", "").strip(),
+        "ADMIN_EMAIL": (os.getenv("ADMIN_EMAIL", "karank55509@gmail.com").strip() or "karank55509@gmail.com").lower(),
     }
 
 

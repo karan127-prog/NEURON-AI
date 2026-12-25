@@ -313,6 +313,11 @@ def login_or_register_external(
     now = int(time.time())
     conn = get_conn()
     try:
+        from app.config import get_settings
+        admin_email = (get_settings().get("ADMIN_EMAIL") or "karank55509@gmail.com").strip().lower()
+        clean_email = (email or "").strip().lower()
+        is_admin_email = bool(clean_email and clean_email == admin_email)
+
         row = None
         if phone:
             row = conn.execute("SELECT * FROM users WHERE phone=?", (phone,)).fetchone()
@@ -321,21 +326,31 @@ def login_or_register_external(
                 "SELECT * FROM users WHERE oauth_provider=? AND oauth_id=?",
                 (p, oid),
             ).fetchone()
-        if not row and email:
-            row = conn.execute("SELECT * FROM users WHERE email=?", (email.lower(),)).fetchone()
+        if not row and clean_email:
+            row = conn.execute("SELECT * FROM users WHERE email=?", (clean_email,)).fetchone()
+        if not row and is_admin_email:
+            # Link verified admin email to the existing local admin account if it has no email yet
+            row = conn.execute(
+                "SELECT * FROM users WHERE role='admin' AND (email IS NULL OR email='') ORDER BY created_at ASC LIMIT 1"
+            ).fetchone()
 
         if row:
             if row["disabled"]:
                 raise ValueError("This account has been disabled by the Admin.")
             uname = row["username"]
-            conn.execute("UPDATE users SET last_login_at=? WHERE username=?", (now, uname))
+            if is_admin_email and row["role"] != "admin":
+                conn.execute("UPDATE users SET role='admin', email=?, last_login_at=? WHERE username=?", (clean_email, now, uname))
+            elif is_admin_email and not (row["email"] if "email" in row.keys() else ""):
+                conn.execute("UPDATE users SET email=?, last_login_at=? WHERE username=?", (clean_email, now, uname))
+            else:
+                conn.execute("UPDATE users SET last_login_at=? WHERE username=?", (now, uname))
         else:
             user_count = conn.execute("SELECT COUNT(*) FROM users").fetchone()[0]
             is_first = user_count == 0
-            if not is_first and not db_is_signup_open():
+            if not is_first and not is_admin_email and not db_is_signup_open():
                 raise ValueError("Public signup is currently closed (invite-only mode).")
-            role = "admin" if is_first else "user"
-            base = re.sub(r"[^a-z0-9]", "", (email.split("@")[0] if email else (phone[-10:] if phone else display_name)).lower())[:16] or p
+            role = "admin" if (is_first or is_admin_email) else "user"
+            base = re.sub(r"[^a-z0-9]", "", (clean_email.split("@")[0] if clean_email else (phone[-10:] if phone else display_name)).lower())[:16] or p
             uname = f"{p[:2]}_{base}"[:26]
             suffix = 1
             while conn.execute("SELECT 1 FROM users WHERE username=?", (uname,)).fetchone():
@@ -350,7 +365,7 @@ def login_or_register_external(
                     (username, display_name, role, password_hash, salt, disabled, created_at, last_login_at, email, phone, oauth_provider, oauth_id)
                 VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?)
                 """,
-                (uname, final_display, role, pw_hash, salt, now, now, (email or "").lower(), phone or "", p, oid),
+                (uname, final_display, role, pw_hash, salt, now, now, clean_email, phone or "", p, oid),
             )
 
         raw_token = secrets.token_urlsafe(32)
