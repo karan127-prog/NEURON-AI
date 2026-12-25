@@ -306,10 +306,18 @@
 
     text = text.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
       const idx = codeBlocks.length;
-      const safeCode = escapeHtml(code.replace(/\n$/, ""));
+      const cleanCode = code.replace(/\n$/, "");
+      const safeCode = escapeHtml(cleanCode);
+      const l = (lang || "").trim().toLowerCase();
       const label = lang ? `data-lang="${escapeHtml(lang)}"` : "";
+      const isPreviewable =
+        ["html", "htm", "svg"].includes(l) ||
+        /^\s*(<!doctype\s+html|<html[\s>]|<svg[\s>])/i.test(cleanCode);
+      const previewBtn = isPreviewable
+        ? `<button class="preview-code-btn" type="button" title="Run live preview">▶ Preview</button>`
+        : "";
       codeBlocks.push(
-        `<pre><button class="copy-code-btn" type="button">Copy</button><code ${label}>${safeCode}</code></pre>`
+        `<pre><div class="code-actions">${previewBtn}<button class="copy-code-btn" type="button">Copy</button></div><code ${label}>${safeCode}</code></pre>`
       );
       return `@@CODEBLOCK_${idx}@@`;
     });
@@ -1196,6 +1204,26 @@
     els.cfgCompatPreview.textContent = c.configured ? `(Saved: ${c.key_preview})` : "(Not set)";
     els.cfgCompatModel.value = c.model || "";
 
+    const ex = state.status.extras;
+    if (ex) {
+      const setText = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+      const setVal = (id, val) => { const el = document.getElementById(id); if (el) el.value = val || ""; };
+      setText("cfg-groq-preview", ex.groq_configured ? `(Saved: ${ex.groq_preview})` : "(Not set)");
+      setVal("cfg-admin-email", ex.admin_email);
+      setVal("cfg-google-id", ex.google_client_id);
+      setText("cfg-google-preview", ex.google_secret_preview ? `(Secret saved: ${ex.google_secret_preview})` : "(Not set)");
+      setVal("cfg-github-id", ex.github_client_id);
+      setText("cfg-github-preview", ex.github_secret_preview ? `(Secret saved: ${ex.github_secret_preview})` : "(Not set)");
+      setVal("cfg-facebook-id", ex.facebook_app_id);
+      setText("cfg-facebook-preview", ex.facebook_secret_preview ? `(Secret saved: ${ex.facebook_secret_preview})` : "(Not set)");
+      setVal("cfg-twitter-id", ex.twitter_client_id);
+      setText("cfg-twitter-preview", ex.twitter_secret_preview ? `(Secret saved: ${ex.twitter_secret_preview})` : "(Not set)");
+      setText("cfg-resend-preview", ex.resend_configured ? `(Saved: ${ex.resend_preview})` : "(Not set)");
+      setVal("cfg-email-from", ex.email_from);
+      setVal("cfg-smtp-user", ex.smtp_user);
+      setText("cfg-smtp-preview", ex.smtp_pass_configured ? `(Pass saved: ${ex.smtp_pass_preview})` : "(Not set)");
+    }
+
     if (ws.configured) {
       els.webSearchLabel.textContent = "🌐 Live Web Search (Tavily · Active)";
       if (!state._webSearchInitDone) {
@@ -1514,10 +1542,16 @@
         `;
         row.querySelectorAll(".copy-code-btn").forEach((btn) => {
           btn.addEventListener("click", async () => {
-            const code = btn.nextElementSibling?.textContent || "";
+            const code = btn.closest("pre")?.querySelector("code")?.textContent || "";
             await navigator.clipboard.writeText(code);
             btn.textContent = "Copied!";
             setTimeout(() => (btn.textContent = "Copy"), 1500);
+          });
+        });
+        row.querySelectorAll(".preview-code-btn").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const codeEl = btn.closest("pre")?.querySelector("code");
+            openCodeCanvas(codeEl?.textContent || "", codeEl?.dataset?.lang || "html");
           });
         });
         const copyBtn = row.querySelector(".copy-btn");
@@ -2376,6 +2410,29 @@
     if (els.cfgSarvamKey.value.trim()) payload.SARVAM_API_KEY = els.cfgSarvamKey.value.trim();
     if (els.cfgCompatKey.value.trim()) payload.OPENAI_COMPAT_API_KEY = els.cfgCompatKey.value.trim();
 
+    const getVal = (id) => (document.getElementById(id)?.value || "").trim();
+    const optMap = {
+      "cfg-groq-key": "GROQ_API_KEY",
+      "cfg-admin-email": "ADMIN_EMAIL",
+      "cfg-google-id": "GOOGLE_CLIENT_ID",
+      "cfg-google-secret": "GOOGLE_CLIENT_SECRET",
+      "cfg-github-id": "GITHUB_CLIENT_ID",
+      "cfg-github-secret": "GITHUB_CLIENT_SECRET",
+      "cfg-facebook-id": "FACEBOOK_APP_ID",
+      "cfg-facebook-secret": "FACEBOOK_APP_SECRET",
+      "cfg-twitter-id": "TWITTER_CLIENT_ID",
+      "cfg-twitter-secret": "TWITTER_CLIENT_SECRET",
+      "cfg-resend-key": "RESEND_API_KEY",
+      "cfg-email-from": "EMAIL_FROM",
+      "cfg-smtp-user": "SMTP_USER",
+      "cfg-smtp-pass": "SMTP_PASS",
+    };
+    const secretIds = ["cfg-groq-key", "cfg-google-secret", "cfg-github-secret", "cfg-facebook-secret", "cfg-twitter-secret", "cfg-resend-key", "cfg-smtp-pass"];
+    for (const [id, key] of Object.entries(optMap)) {
+      const v = getVal(id);
+      if (v) payload[key] = v;
+    }
+
     els.saveSettingsBtn.disabled = true;
     try {
       const res = await fetch("/api/settings", {
@@ -2392,7 +2449,11 @@
       els.cfgCfToken.value = "";
       els.cfgSarvamKey.value = "";
       els.cfgCompatKey.value = "";
-      els.settingsFeedback.textContent = "Saved locally to .env! You can close this window and start chatting.";
+      for (const sid of secretIds) {
+        const el = document.getElementById(sid);
+        if (el) el.value = "";
+      }
+      els.settingsFeedback.textContent = "Saved! (For Render persistence across redeploys, mirror keys in Render → Environment.)";
       els.settingsFeedback.className = "settings-feedback ok";
     } catch (err) {
       els.settingsFeedback.textContent = err.message;
@@ -4024,6 +4085,78 @@
 
   // Return to main chat when clicking New Chat while inside Personal Space
   els.newChatBtn?.addEventListener("click", () => closePersonalSpace(false));
+
+  // ---------------------------------------------------------------------------
+  // Sandboxed Code Canvas Live Preview (HTML / SVG — zero access to app origin)
+  // ---------------------------------------------------------------------------
+  let activeCanvasCode = "";
+  const cvEls = {
+    modal: document.getElementById("code-canvas-modal"),
+    title: document.getElementById("canvas-title"),
+    iframe: document.getElementById("canvas-iframe"),
+    frameWrap: document.getElementById("canvas-frame-wrap"),
+    codeView: document.getElementById("canvas-code-view"),
+    codeText: document.getElementById("canvas-code-text"),
+    tabPreview: document.getElementById("canvas-tab-preview"),
+    tabCode: document.getElementById("canvas-tab-code"),
+    sizeDesktop: document.getElementById("canvas-size-desktop"),
+    sizeMobile: document.getElementById("canvas-size-mobile"),
+    refreshBtn: document.getElementById("canvas-refresh-btn"),
+    copyBtn: document.getElementById("canvas-copy-btn"),
+  };
+
+  function wrapCanvasSrcdoc(rawCode, lang) {
+    const trimmed = String(rawCode || "").trim();
+    if ((lang || "").toLowerCase() === "svg" || /^<svg[\s>]/i.test(trimmed)) {
+      return `<!doctype html><html><body style="margin:0;display:flex;align-items:center;justify-content:center;min-height:100vh;background:#0a0a0a;">${trimmed}</body></html>`;
+    }
+    if (/<!doctype\s+html|<html[\s>]/i.test(trimmed)) return trimmed;
+    return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"></head><body style="margin:16px;font-family:system-ui,sans-serif;">${trimmed}</body></html>`;
+  }
+
+  function openCodeCanvas(code, lang = "html") {
+    activeCanvasCode = String(code || "");
+    if (!cvEls.modal || !cvEls.iframe) return;
+    if (cvEls.title) cvEls.title.textContent = `${(lang || "HTML").toUpperCase()} Live Preview`;
+    if (cvEls.codeText) cvEls.codeText.textContent = activeCanvasCode;
+    cvEls.iframe.srcdoc = wrapCanvasSrcdoc(activeCanvasCode, lang);
+    cvEls.frameWrap?.classList.remove("hidden");
+    cvEls.codeView?.classList.add("hidden");
+    cvEls.tabPreview?.classList.add("active");
+    cvEls.tabCode?.classList.remove("active");
+    cvEls.modal.classList.remove("hidden");
+  }
+
+  cvEls.tabPreview?.addEventListener("click", () => {
+    cvEls.frameWrap?.classList.remove("hidden");
+    cvEls.codeView?.classList.add("hidden");
+    cvEls.tabPreview?.classList.add("active");
+    cvEls.tabCode?.classList.remove("active");
+  });
+  cvEls.tabCode?.addEventListener("click", () => {
+    cvEls.frameWrap?.classList.add("hidden");
+    cvEls.codeView?.classList.remove("hidden");
+    cvEls.tabPreview?.classList.remove("active");
+    cvEls.tabCode?.classList.add("active");
+  });
+  cvEls.sizeDesktop?.addEventListener("click", () => {
+    cvEls.iframe?.classList.remove("mobile-width");
+    cvEls.sizeDesktop?.classList.add("active");
+    cvEls.sizeMobile?.classList.remove("active");
+  });
+  cvEls.sizeMobile?.addEventListener("click", () => {
+    cvEls.iframe?.classList.add("mobile-width");
+    cvEls.sizeMobile?.classList.add("active");
+    cvEls.sizeDesktop?.classList.remove("active");
+  });
+  cvEls.refreshBtn?.addEventListener("click", () => {
+    if (cvEls.iframe) cvEls.iframe.srcdoc = wrapCanvasSrcdoc(activeCanvasCode, "html");
+  });
+  cvEls.copyBtn?.addEventListener("click", async () => {
+    await navigator.clipboard.writeText(activeCanvasCode);
+    cvEls.copyBtn.textContent = "Copied!";
+    setTimeout(() => (cvEls.copyBtn.textContent = "Copy Code"), 1400);
+  });
 
   // Register PWA service worker + live update listener
   if ("serviceWorker" in navigator) {

@@ -15,7 +15,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=45" />
+  <link rel="stylesheet" href="/static/styles.css?v=46" />
 </head>
 <body>
   <!-- Native-style App Launch Splash Screen -->
@@ -745,6 +745,56 @@
             <input id="cfg-compat-model" type="text" class="input-text" placeholder="Model ID" />
           </div>
 
+          <div class="form-group">
+            <label for="cfg-groq-key">Groq Fast Fallback Key (Personal Space &amp; Backup) <span id="cfg-groq-preview" class="key-preview"></span></label>
+            <input id="cfg-groq-key" type="password" class="input-text" placeholder="gsk_... (leave blank to keep existing)" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-admin-email">Admin Email (Auto-Admin on Verified Sign-In)</label>
+            <input id="cfg-admin-email" type="email" class="input-text" placeholder="karank55509@gmail.com" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label>Google Sign-In OAuth <span id="cfg-google-preview" class="key-preview"></span></label>
+            <input id="cfg-google-id" type="text" class="input-text" placeholder="GOOGLE_CLIENT_ID" autocomplete="off" />
+            <input id="cfg-google-secret" type="password" class="input-text" placeholder="GOOGLE_CLIENT_SECRET (leave blank to keep)" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label>GitHub Sign-In OAuth <span id="cfg-github-preview" class="key-preview"></span></label>
+            <input id="cfg-github-id" type="text" class="input-text" placeholder="GITHUB_CLIENT_ID" autocomplete="off" />
+            <input id="cfg-github-secret" type="password" class="input-text" placeholder="GITHUB_CLIENT_SECRET (leave blank to keep)" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label>Facebook Sign-In OAuth <span id="cfg-facebook-preview" class="key-preview"></span></label>
+            <input id="cfg-facebook-id" type="text" class="input-text" placeholder="FACEBOOK_APP_ID" autocomplete="off" />
+            <input id="cfg-facebook-secret" type="password" class="input-text" placeholder="FACEBOOK_APP_SECRET (leave blank to keep)" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label>X (Twitter) Sign-In OAuth 2.0 <span id="cfg-twitter-preview" class="key-preview"></span></label>
+            <input id="cfg-twitter-id" type="text" class="input-text" placeholder="TWITTER_CLIENT_ID" autocomplete="off" />
+            <input id="cfg-twitter-secret" type="password" class="input-text" placeholder="TWITTER_CLIENT_SECRET (leave blank to keep)" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label>Email OTP — Resend API (Free) <span id="cfg-resend-preview" class="key-preview"></span></label>
+            <input id="cfg-resend-key" type="password" class="input-text" placeholder="RESEND_API_KEY (leave blank to keep)" autocomplete="off" />
+            <input id="cfg-email-from" type="text" class="input-text" placeholder="EMAIL_FROM (optional, e.g. NEURON AI <login@domain.com>)" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label>Email OTP — Gmail / SMTP App Password <span id="cfg-smtp-preview" class="key-preview"></span></label>
+            <input id="cfg-smtp-user" type="email" class="input-text" placeholder="SMTP_USER (your Gmail address)" autocomplete="off" />
+            <input id="cfg-smtp-pass" type="password" class="input-text" placeholder="SMTP_PASS (16-digit App password, leave blank to keep)" autocomplete="off" />
+          </div>
+
+          <p class="modal-note" style="margin:0;">
+            <strong>Render Tip:</strong> Keys saved here apply immediately, and for permanent persistence across Render redeploys keep them mirrored in Render → Environment.
+          </p>
+
           <div id="settings-feedback" class="settings-feedback hidden"></div>
           <div class="pane-foot">
             <button id="save-settings-btn" class="btn btn-primary btn-sm">Save API Keys</button>
@@ -926,6 +976,37 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=45"></script>
+  <!-- Sandboxed Code Canvas Live Preview Modal -->
+  <div id="code-canvas-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="canvas-title">
+    <div class="modal-backdrop" data-close="code-canvas-modal"></div>
+    <div class="modal-card modal-canvas">
+      <div class="modal-head canvas-head">
+        <div class="canvas-title-wrap">
+          <h2 id="canvas-title">Live Preview</h2>
+          <div class="canvas-tabs">
+            <button id="canvas-tab-preview" type="button" class="canvas-pill active">Preview</button>
+            <button id="canvas-tab-code" type="button" class="canvas-pill">Code</button>
+          </div>
+          <div class="canvas-tabs desktop-only">
+            <button id="canvas-size-desktop" type="button" class="canvas-pill active" title="Desktop width">Desktop</button>
+            <button id="canvas-size-mobile" type="button" class="canvas-pill" title="Mobile width">Mobile</button>
+          </div>
+        </div>
+        <div class="canvas-actions">
+          <button id="canvas-refresh-btn" type="button" class="icon-btn ghost-btn" title="Refresh preview">↻</button>
+          <button id="canvas-copy-btn" type="button" class="btn btn-secondary btn-sm">Copy Code</button>
+          <button class="icon-btn ghost-btn" data-close="code-canvas-modal">✕</button>
+        </div>
+      </div>
+      <div class="canvas-body">
+        <div id="canvas-frame-wrap" class="canvas-frame-wrap">
+          <iframe id="canvas-iframe" class="canvas-iframe" sandbox="allow-scripts" referrerpolicy="no-referrer" title="Sandboxed Code Preview"></iframe>
+        </div>
+        <pre id="canvas-code-view" class="canvas-code-view hidden"><code id="canvas-code-text"></code></pre>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/app.js?v=46"></script>
 </body>
 </html>

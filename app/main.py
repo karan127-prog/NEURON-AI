@@ -422,6 +422,8 @@ class SettingsRequest(BaseModel):
     SMTP_PORT: Optional[str] = None
     SMTP_USER: Optional[str] = None
     SMTP_PASS: Optional[str] = None
+    GROQ_API_KEY: Optional[str] = None
+    ADMIN_EMAIL: Optional[str] = None
 
 
 class EmailOtpSendRequest(BaseModel):
@@ -612,12 +614,11 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.1.2"
-APP_UPDATE_NOTES = "True per-account update lock — updates never apply until you tap Update!"
+APP_VERSION = "3.2.0"
+APP_UPDATE_NOTES = "Added Code Canvas Live Preview and Admin UI for OAuth, Email OTP & Groq keys!"
 APP_CHANGELOG = [
-    "Stored each user's accepted version in the database (SQLite + PostgreSQL) so updates wait until YOU tap Update.",
-    "Service Worker no longer deletes your cached app version when closing and reopening the browser/app.",
-    "New features remain hidden for accounts that haven't clicked Update yet.",
+    "ChatGPT-style sandboxed Code Canvas ('▶ Preview') for HTML & SVG code blocks right inside chat (Desktop/Mobile toggle).",
+    "Admin → API Keys now includes setup fields for Groq fallback, Google/GitHub/Facebook/X OAuth, Resend/SMTP Email OTP & Admin Email.",
 ]
 
 

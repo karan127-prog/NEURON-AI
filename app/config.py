@@ -151,6 +151,25 @@ def get_public_status() -> Dict[str, Any]:
             "twitter": bool(s["TWITTER_CLIENT_ID"] and s["TWITTER_CLIENT_SECRET"]),
             "email_otp": bool(s["RESEND_API_KEY"] or (s["SMTP_USER"] and s["SMTP_PASS"])),
         },
+        "extras": {
+            "groq_configured": bool(s["GROQ_API_KEY"]),
+            "groq_preview": mask_secret(s["GROQ_API_KEY"]),
+            "admin_email": s["ADMIN_EMAIL"],
+            "google_client_id": s["GOOGLE_CLIENT_ID"],
+            "google_secret_preview": mask_secret(s["GOOGLE_CLIENT_SECRET"]),
+            "github_client_id": s["GITHUB_CLIENT_ID"],
+            "github_secret_preview": mask_secret(s["GITHUB_CLIENT_SECRET"]),
+            "facebook_app_id": s["FACEBOOK_APP_ID"],
+            "facebook_secret_preview": mask_secret(s["FACEBOOK_APP_SECRET"]),
+            "twitter_client_id": s["TWITTER_CLIENT_ID"],
+            "twitter_secret_preview": mask_secret(s["TWITTER_CLIENT_SECRET"]),
+            "resend_configured": bool(s["RESEND_API_KEY"]),
+            "resend_preview": mask_secret(s["RESEND_API_KEY"]),
+            "email_from": s["EMAIL_FROM"],
+            "smtp_user": s["SMTP_USER"],
+            "smtp_pass_configured": bool(s["SMTP_PASS"]),
+            "smtp_pass_preview": mask_secret(s["SMTP_PASS"]),
+        },
     }
 
 
@@ -166,7 +185,7 @@ def update_settings(updates: Dict[str, str]) -> Dict[str, Any]:
         if key in {
             "GEMINI_API_KEY", "TAVILY_API_KEY", "CF_API_TOKEN", "SARVAM_API_KEY", "OPENAI_COMPAT_API_KEY",
             "GOOGLE_CLIENT_SECRET", "GITHUB_CLIENT_SECRET", "FACEBOOK_APP_SECRET", "TWITTER_CLIENT_SECRET",
-            "RESEND_API_KEY", "SMTP_PASS",
+            "RESEND_API_KEY", "SMTP_PASS", "GROQ_API_KEY",
         } and cleaned == "":
             continue
         if cleaned == "__CLEAR__":
