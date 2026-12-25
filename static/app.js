@@ -121,6 +121,16 @@
     sendBtn: document.getElementById("send-btn"),
     stopBtn: document.getElementById("stop-btn"),
     newChatBtn: document.getElementById("new-chat-btn"),
+    mobileNewChatBtn: document.getElementById("mobile-new-chat-btn"),
+    mobileMenuBtn: document.getElementById("mobile-menu-btn"),
+    mobileDrawerClose: document.getElementById("mobile-drawer-close"),
+    mobileBackdrop: document.getElementById("mobile-backdrop"),
+    sidebar: document.getElementById("sidebar"),
+    mOpenFilesBtn: document.getElementById("m-open-files-btn"),
+    mExportMdBtn: document.getElementById("m-export-md-btn"),
+    mExportPdfBtn: document.getElementById("m-export-pdf-btn"),
+    mClearChatBtn: document.getElementById("m-clear-chat-btn"),
+    mobileVoiceStarter: document.getElementById("mobile-voice-starter"),
     clearChatBtn: document.getElementById("clear-chat-btn"),
     themeBtn: document.getElementById("theme-btn"),
     memCreator: document.getElementById("mem-creator"),
@@ -495,6 +505,7 @@
       item.addEventListener("click", (e) => {
         if (e.target.closest(".chat-item-actions")) return;
         stopSpeaking();
+        closeMobileDrawer();
         state.activeChatId = chat.id;
         state.messages = [...(chat.messages || [])];
         saveChats();
@@ -533,8 +544,19 @@
     }
   }
 
+  function closeMobileDrawer() {
+    els.sidebar?.classList.remove("open");
+    els.mobileBackdrop?.classList.add("hidden");
+  }
+
+  function openMobileDrawer() {
+    els.sidebar?.classList.add("open");
+    els.mobileBackdrop?.classList.remove("hidden");
+  }
+
   function startNewChat() {
     stopSpeaking();
+    closeMobileDrawer();
     if (state.busy && state.abortCtrl) state.abortCtrl.abort();
     state.activeChatId = null;
     state.messages = [];
@@ -1631,6 +1653,7 @@
   }
 
   function openSettings(tabId = "tab-prefs") {
+    closeMobileDrawer();
     els.settingsFeedback.classList.add("hidden");
     els.memFeedback.classList.add("hidden");
     els.cfgGeminiKey.value = "";
@@ -1817,6 +1840,14 @@
   });
 
   els.newChatBtn.addEventListener("click", startNewChat);
+  els.mobileNewChatBtn?.addEventListener("click", startNewChat);
+  els.mobileMenuBtn?.addEventListener("click", openMobileDrawer);
+  els.mobileDrawerClose?.addEventListener("click", closeMobileDrawer);
+  els.mobileBackdrop?.addEventListener("click", closeMobileDrawer);
+  els.mOpenFilesBtn?.addEventListener("click", () => openSettings("tab-files"));
+  els.mExportMdBtn?.addEventListener("click", () => { closeMobileDrawer(); els.exportMdBtn.click(); });
+  els.mExportPdfBtn?.addEventListener("click", () => { closeMobileDrawer(); els.exportPdfBtn.click(); });
+  els.mClearChatBtn?.addEventListener("click", () => { closeMobileDrawer(); els.clearChatBtn.click(); });
   els.clearChatBtn.addEventListener("click", () => {
     stopSpeaking();
     state.messages = [];
@@ -1833,7 +1864,13 @@
   });
 
   document.querySelectorAll(".starter-card").forEach((card) => {
-    card.addEventListener("click", () => sendMessage(card.dataset.prompt));
+    card.addEventListener("click", () => {
+      if (card.id === "mobile-voice-starter") {
+        startVoiceCall();
+        return;
+      }
+      if (card.dataset.prompt) sendMessage(card.dataset.prompt);
+    });
   });
 
   els.openFilesBtn.addEventListener("click", () => openSettings("tab-files"));

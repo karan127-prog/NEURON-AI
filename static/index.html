@@ -2,15 +2,19 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
   <title>NEURON AI</title>
-  <meta name="theme-color" content="#141414" />
+  <meta name="theme-color" content="#0a0a0a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="NEURON AI" />
+  <link rel="apple-touch-icon" href="/static/icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=22" />
+  <link rel="stylesheet" href="/static/styles.css?v=23" />
 </head>
 <body>
   <div id="drop-overlay" class="drop-overlay hidden">
@@ -72,8 +76,11 @@
   </div>
 
   <div class="app-shell">
-    <!-- Minimal Sidebar -->
-    <aside class="sidebar">
+    <!-- Mobile Drawer Backdrop -->
+    <div id="mobile-backdrop" class="mobile-backdrop hidden" aria-hidden="true"></div>
+
+    <!-- Minimal Sidebar (Slide-out Drawer on Mobile) -->
+    <aside id="sidebar" class="sidebar">
       <div class="brand">
         <div class="logo-mark" aria-hidden="true">
           <svg viewBox="0 0 36 36" fill="none">
@@ -92,11 +99,19 @@
           </svg>
         </div>
         <div class="brand-name">NEURON <span>AI</span></div>
+        <button id="mobile-drawer-close" class="icon-btn ghost-btn mobile-only" type="button" aria-label="Close menu" style="margin-left:auto;">✕</button>
       </div>
 
       <button id="new-chat-btn" class="btn btn-primary full-width">
         <span>＋</span> New Chat
       </button>
+
+      <div class="mobile-drawer-tools mobile-only">
+        <button id="m-open-files-btn" type="button" class="drawer-tool-btn">Files</button>
+        <button id="m-export-md-btn" type="button" class="drawer-tool-btn">MD</button>
+        <button id="m-export-pdf-btn" type="button" class="drawer-tool-btn">PDF</button>
+        <button id="m-clear-chat-btn" type="button" class="drawer-tool-btn">Clear</button>
+      </div>
 
       <div class="sidebar-history">
         <div class="section-head">
@@ -130,14 +145,16 @@
     <main class="main-panel">
       <header class="topbar">
         <div class="topbar-left">
+          <button id="mobile-menu-btn" class="icon-btn ghost-btn mobile-only" type="button" aria-label="Open menu">☰</button>
           <span id="active-brain-pill" class="status-pill">NEURON AI</span>
           <span id="attached-count-pill" class="status-pill muted hidden">0 files</span>
         </div>
         <div class="topbar-right">
-          <button id="export-md-btn" class="text-btn" title="Export chat as Markdown">Export MD</button>
-          <button id="export-pdf-btn" class="text-btn" title="Export chat as PDF">Export PDF</button>
-          <button id="open-files-btn" class="text-btn">Files</button>
-          <button id="clear-chat-btn" class="text-btn danger-hover">Clear</button>
+          <button id="export-md-btn" class="text-btn desktop-only" title="Export chat as Markdown">Export MD</button>
+          <button id="export-pdf-btn" class="text-btn desktop-only" title="Export chat as PDF">Export PDF</button>
+          <button id="open-files-btn" class="text-btn desktop-only">Files</button>
+          <button id="clear-chat-btn" class="text-btn danger-hover desktop-only">Clear</button>
+          <button id="mobile-new-chat-btn" class="icon-btn ghost-btn mobile-only" type="button" aria-label="New chat">＋</button>
         </div>
       </header>
 
@@ -171,6 +188,24 @@
           </div>
           <h1>Hey, ready when you are ✨</h1>
           <p class="welcome-sub">Ask anything, talk by voice, drop any file, or ask me to create images, PDFs, Excel sheets, PPTs &amp; Word docs.</p>
+          <div class="mobile-starters mobile-only">
+            <button type="button" class="starter-card" data-prompt="Explain quantum computing in simple words">
+              <strong>Ask Anything</strong>
+              <span>Quick, clear answers</span>
+            </button>
+            <button type="button" class="starter-card" data-prompt="Create an image of a minimal monochrome city at night">
+              <strong>Create Image</strong>
+              <span>Generate visuals</span>
+            </button>
+            <button type="button" class="starter-card" data-prompt="Write a clean Python function to sort a list of dicts">
+              <strong>Write Code</strong>
+              <span>Debug &amp; build</span>
+            </button>
+            <button type="button" class="starter-card" id="mobile-voice-starter">
+              <strong>Voice Call</strong>
+              <span>Talk hands-free</span>
+            </button>
+          </div>
         </div>
 
         <div id="messages-list" class="messages-list hidden"></div>
@@ -501,6 +536,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=22"></script>
+  <script src="/static/app.js?v=23"></script>
 </body>
 </html>
