@@ -2856,6 +2856,10 @@
     state.files = [];
     state.selectedFileIds.clear();
     els.settingsModal.classList.add("hidden");
+    els.personalSpacePanel?.classList.add("hidden");
+    els.mainPanel?.classList.remove("hidden");
+    state.psActiveChar = null;
+    state.psChars = [];
     updateGuestUI();
     closeAuthModal();
   });
@@ -3528,6 +3532,269 @@
       els.pinError.classList.remove("hidden");
     }
   });
+
+  // ---------------------------------------------------------------------------
+  // Personal Space (Login Required · Text-Only · Unlimited · WhatsApp Bubbles)
+  // ---------------------------------------------------------------------------
+  const psEls = {
+    openBtn: document.getElementById("open-personal-space-btn"),
+    guestOpenBtn: document.getElementById("guest-personal-space-btn"),
+    panel: document.getElementById("personal-space-panel"),
+    mobileMenuBtn: document.getElementById("ps-mobile-menu-btn"),
+    backBtn: document.getElementById("ps-back-chat-btn"),
+    switchBtn: document.getElementById("ps-switch-char-btn"),
+    clearBtn: document.getElementById("ps-clear-btn"),
+    activeTitle: document.getElementById("ps-active-title"),
+    pickerView: document.getElementById("ps-picker-view"),
+    charGrid: document.getElementById("ps-char-grid"),
+    chatView: document.getElementById("ps-chat-view"),
+    msgsScroll: document.getElementById("ps-messages-scroll"),
+    msgsList: document.getElementById("ps-messages-list"),
+    typingRow: document.getElementById("ps-typing-row"),
+    form: document.getElementById("ps-composer-form"),
+    input: document.getElementById("ps-chat-input"),
+    sendBtn: document.getElementById("ps-send-btn"),
+    createModal: document.getElementById("create-char-modal"),
+    createForm: document.getElementById("create-char-form"),
+    charName: document.getElementById("ps-char-name"),
+    charGender: document.getElementById("ps-char-gender"),
+    charLang: document.getElementById("ps-char-lang"),
+    charRelation: document.getElementById("ps-char-relation"),
+    charTone: document.getElementById("ps-char-tone"),
+    charBackstory: document.getElementById("ps-char-backstory"),
+    charError: document.getElementById("ps-char-error"),
+    charSaveBtn: document.getElementById("ps-char-save-btn"),
+  };
+  els.personalSpacePanel = psEls.panel;
+  state.psChars = [];
+  state.psActiveChar = null;
+  state.psBusy = false;
+
+  function showPersonalSpacePicker() {
+    state.psActiveChar = null;
+    psEls.pickerView?.classList.remove("hidden");
+    psEls.chatView?.classList.add("hidden");
+    psEls.switchBtn?.classList.add("hidden");
+    psEls.clearBtn?.classList.add("hidden");
+    if (psEls.activeTitle) psEls.activeTitle.textContent = "Personal Space";
+    renderPersonalChars();
+  }
+
+  function closePersonalSpace() {
+    psEls.panel?.classList.add("hidden");
+    els.mainPanel?.classList.remove("hidden");
+    psEls.openBtn?.classList.remove("active");
+  }
+
+  async function openPersonalSpace() {
+    closeMobileDrawer();
+    if (!state.user) {
+      openAuthModal("login", "Log in or sign up to enter your Personal Space.");
+      return;
+    }
+    els.mainPanel?.classList.add("hidden");
+    psEls.panel?.classList.remove("hidden");
+    psEls.openBtn?.classList.add("active");
+    showPersonalSpacePicker();
+    try {
+      const res = await fetch("/api/personal/characters");
+      if (!res.ok) throw new Error("Could not load characters");
+      const data = await res.json();
+      state.psChars = data.characters || [];
+      renderPersonalChars();
+    } catch {}
+  }
+
+  function renderPersonalChars() {
+    if (!psEls.charGrid) return;
+    psEls.charGrid.innerHTML = "";
+    for (const c of state.psChars) {
+      const card = document.createElement("div");
+      card.className = "ps-char-card";
+      card.innerHTML = `
+        ${!c.is_preset ? '<button type="button" class="ps-char-del" title="Delete character">✕</button>' : ""}
+        <div class="ps-char-card-head">
+          <span class="ps-char-avatar">${escapeHtml((c.name || "C").charAt(0).toUpperCase())}</span>
+          <div>
+            <div class="ps-char-name">${escapeHtml(c.name)}</div>
+            <div class="ps-char-rel">${escapeHtml(c.relation || "Friend")}</div>
+          </div>
+        </div>
+        <div class="ps-char-tone">${escapeHtml(c.tone || "Warm, caring, supportive listener")}</div>
+      `;
+      card.addEventListener("click", (e) => {
+        if (e.target.closest(".ps-char-del")) return;
+        selectPersonalChar(c);
+      });
+      const delBtn = card.querySelector(".ps-char-del");
+      if (delBtn) {
+        delBtn.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          if (!confirm(`Delete ${c.name} and their chat?`)) return;
+          const dr = await fetch(`/api/personal/characters/${encodeURIComponent(c.id)}`, { method: "DELETE" });
+          if (dr.ok) {
+            state.psChars = state.psChars.filter((x) => x.id !== c.id);
+            renderPersonalChars();
+          }
+        });
+      }
+      psEls.charGrid.appendChild(card);
+    }
+    const createCard = document.createElement("button");
+    createCard.type = "button";
+    createCard.className = "ps-char-card ps-char-create";
+    createCard.innerHTML = "<strong>＋ Create Your Own Character</strong><span>Custom name, vibe, role &amp; language</span>";
+    createCard.addEventListener("click", () => {
+      psEls.charError?.classList.add("hidden");
+      psEls.createForm?.reset();
+      psEls.createModal?.classList.remove("hidden");
+      setTimeout(() => psEls.charName?.focus(), 50);
+    });
+    psEls.charGrid.appendChild(createCard);
+  }
+
+  function appendPersonalBubbleGroup(role, bubbles) {
+    if (!psEls.msgsList) return null;
+    const grp = document.createElement("div");
+    grp.className = `ps-msg-group ${role}`;
+    for (const text of bubbles) {
+      const b = document.createElement("div");
+      b.className = "ps-bubble";
+      b.textContent = text;
+      grp.appendChild(b);
+    }
+    psEls.msgsList.appendChild(grp);
+    if (psEls.msgsScroll) psEls.msgsScroll.scrollTop = psEls.msgsScroll.scrollHeight;
+    return grp;
+  }
+
+  async function selectPersonalChar(c) {
+    state.psActiveChar = c;
+    psEls.pickerView?.classList.add("hidden");
+    psEls.chatView?.classList.remove("hidden");
+    psEls.switchBtn?.classList.remove("hidden");
+    psEls.clearBtn?.classList.remove("hidden");
+    if (psEls.activeTitle) psEls.activeTitle.textContent = `${c.name} · ${c.relation || "Friend"}`;
+    if (psEls.input) psEls.input.placeholder = `Message ${c.name}...`;
+    if (psEls.msgsList) psEls.msgsList.innerHTML = "";
+    psEls.typingRow?.classList.add("hidden");
+    try {
+      const res = await fetch(`/api/personal/messages/${encodeURIComponent(c.id)}`);
+      const data = await res.json();
+      const msgs = data.messages || [];
+      if (!msgs.length && psEls.msgsList) {
+        const empty = document.createElement("div");
+        empty.className = "ps-empty-chat";
+        empty.textContent = `Say hi to ${c.name} — share how your day went or anything on your mind.`;
+        psEls.msgsList.appendChild(empty);
+      } else {
+        for (const m of msgs) appendPersonalBubbleGroup(m.role, m.bubbles || []);
+      }
+    } catch {}
+    setTimeout(() => psEls.input?.focus(), 60);
+  }
+
+  psEls.openBtn?.addEventListener("click", openPersonalSpace);
+  psEls.guestOpenBtn?.addEventListener("click", openPersonalSpace);
+  psEls.mobileMenuBtn?.addEventListener("click", openMobileDrawer);
+  psEls.backBtn?.addEventListener("click", closePersonalSpace);
+  psEls.switchBtn?.addEventListener("click", showPersonalSpacePicker);
+  psEls.clearBtn?.addEventListener("click", async () => {
+    const c = state.psActiveChar;
+    if (!c) return;
+    if (!confirm(`Clear your chat with ${c.name}?`)) return;
+    const res = await fetch(`/api/personal/messages/${encodeURIComponent(c.id)}`, { method: "DELETE" });
+    if (res.ok && psEls.msgsList) {
+      psEls.msgsList.innerHTML = "";
+      const empty = document.createElement("div");
+      empty.className = "ps-empty-chat";
+      empty.textContent = `Fresh start with ${c.name} 🙂 Say hi whenever you're ready.`;
+      psEls.msgsList.appendChild(empty);
+    }
+  });
+
+  psEls.createForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    psEls.charError?.classList.add("hidden");
+    psEls.charSaveBtn.disabled = true;
+    try {
+      const res = await fetch("/api/personal/characters", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: psEls.charName.value.trim(),
+          gender: psEls.charGender.value,
+          language: psEls.charLang.value,
+          relation: psEls.charRelation.value.trim(),
+          tone: psEls.charTone.value.trim(),
+          backstory: psEls.charBackstory.value.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Could not create character.");
+      state.psChars.push(data.character);
+      psEls.createModal.classList.add("hidden");
+      selectPersonalChar(data.character);
+    } catch (err) {
+      psEls.charError.textContent = err.message;
+      psEls.charError.classList.remove("hidden");
+    } finally {
+      psEls.charSaveBtn.disabled = false;
+    }
+  });
+
+  psEls.form?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const c = state.psActiveChar;
+    const text = (psEls.input?.value || "").trim();
+    if (!c || !text || state.psBusy) return;
+    state.psBusy = true;
+    psEls.sendBtn.disabled = true;
+    psEls.input.value = "";
+    psEls.msgsList?.querySelector(".ps-empty-chat")?.remove();
+    appendPersonalBubbleGroup("user", [text]);
+    psEls.typingRow?.classList.remove("hidden");
+    if (psEls.msgsScroll) psEls.msgsScroll.scrollTop = psEls.msgsScroll.scrollHeight;
+
+    try {
+      const res = await fetch("/api/personal/chat", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ character_id: c.id, message: text }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Could not send message.");
+      const bubbles = (data.assistant_message && data.assistant_message.bubbles) || ["hmm 🙂"];
+      // Deliver 2–3 short bubbles sequentially like WhatsApp with a natural typing pause!
+      const grp = document.createElement("div");
+      grp.className = "ps-msg-group assistant";
+      psEls.msgsList?.appendChild(grp);
+      for (let i = 0; i < bubbles.length; i++) {
+        if (i > 0) {
+          psEls.typingRow?.classList.remove("hidden");
+          if (psEls.msgsScroll) psEls.msgsScroll.scrollTop = psEls.msgsScroll.scrollHeight;
+          await new Promise((r) => setTimeout(r, 380));
+        }
+        psEls.typingRow?.classList.add("hidden");
+        const b = document.createElement("div");
+        b.className = "ps-bubble";
+        b.textContent = bubbles[i];
+        grp.appendChild(b);
+        if (psEls.msgsScroll) psEls.msgsScroll.scrollTop = psEls.msgsScroll.scrollHeight;
+      }
+    } catch (err) {
+      psEls.typingRow?.classList.add("hidden");
+      appendPersonalBubbleGroup("assistant", [err.message || "Oops, ek second baad phir try karna 🙂"]);
+    } finally {
+      psEls.typingRow?.classList.add("hidden");
+      state.psBusy = false;
+      psEls.sendBtn.disabled = false;
+      psEls.input?.focus();
+    }
+  });
+
+  // Return to main chat when clicking New Chat while inside Personal Space
+  els.newChatBtn?.addEventListener("click", closePersonalSpace);
 
   // Register PWA service worker + live update listener
   if ("serviceWorker" in navigator) {

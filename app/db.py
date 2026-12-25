@@ -329,6 +329,34 @@ def init_db() -> None:
                     updated_at INTEGER NOT NULL
                 );
                 CREATE INDEX IF NOT EXISTS idx_guest_ip_time ON guest_usage(ip_hash, updated_at);
+
+                CREATE TABLE IF NOT EXISTS personal_characters (
+                    id TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    gender TEXT NOT NULL DEFAULT '',
+                    relation TEXT NOT NULL DEFAULT '',
+                    tone TEXT NOT NULL DEFAULT '',
+                    language TEXT NOT NULL DEFAULT 'hinglish',
+                    backstory_enc TEXT NOT NULL DEFAULT '',
+                    memory_enc TEXT NOT NULL DEFAULT '',
+                    is_preset INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL,
+                    FOREIGN KEY (owner) REFERENCES users(username) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_pchar_owner ON personal_characters(owner, created_at ASC);
+
+                CREATE TABLE IF NOT EXISTS personal_messages (
+                    id TEXT PRIMARY KEY,
+                    character_id TEXT NOT NULL,
+                    owner TEXT NOT NULL,
+                    role TEXT NOT NULL,
+                    bubbles_json_enc TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    FOREIGN KEY (character_id) REFERENCES personal_characters(id) ON DELETE CASCADE,
+                    FOREIGN KEY (owner) REFERENCES users(username) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_pmsg_char ON personal_messages(character_id, created_at ASC);
                 """
             )
             # Safe additive schema upgrades for existing neuron.db / Postgres DBs
@@ -1463,6 +1491,189 @@ def db_consume_guest_message(
             )
             conn.commit()
             return True, new_used, "ok"
+        finally:
+            conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Personal Space Characters & Encrypted Messages (SQLite + PostgreSQL)
+# ---------------------------------------------------------------------------
+def _row_to_pchar(row: Any) -> Dict[str, Any]:
+    backstory = decrypt_text(row["backstory_enc"]) if row["backstory_enc"] else ""
+    mem_raw = decrypt_text(row["memory_enc"]) if row["memory_enc"] else "[]"
+    try:
+        mem_list = json.loads(mem_raw) if mem_raw else []
+        if not isinstance(mem_list, list):
+            mem_list = []
+    except Exception:
+        mem_list = []
+    return {
+        "id": row["id"],
+        "owner": row["owner"],
+        "name": row["name"],
+        "gender": row["gender"] or "",
+        "relation": row["relation"] or "",
+        "tone": row["tone"] or "",
+        "language": row["language"] or "hinglish",
+        "backstory": backstory,
+        "memory": mem_list,
+        "is_preset": bool(row["is_preset"]),
+        "created_at": int(row["created_at"]),
+    }
+
+
+def db_list_personal_chars(owner: str) -> List[Dict[str, Any]]:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM personal_characters WHERE owner=? ORDER BY is_preset DESC, created_at ASC",
+                (owner,),
+            ).fetchall()
+            return [_row_to_pchar(r) for r in rows]
+        finally:
+            conn.close()
+
+
+def db_get_personal_char(char_id: str, owner: str) -> Optional[Dict[str, Any]]:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            row = conn.execute(
+                "SELECT * FROM personal_characters WHERE id=? AND owner=?",
+                (char_id, owner),
+            ).fetchone()
+            return _row_to_pchar(row) if row else None
+        finally:
+            conn.close()
+
+
+def db_create_personal_char(
+    char_id: str,
+    owner: str,
+    name: str,
+    gender: str = "",
+    relation: str = "",
+    tone: str = "",
+    language: str = "hinglish",
+    backstory: str = "",
+    is_preset: bool = False,
+) -> Dict[str, Any]:
+    now = int(time.time())
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            conn.execute(
+                """
+                INSERT INTO personal_characters
+                    (id, owner, name, gender, relation, tone, language, backstory_enc, memory_enc, is_preset, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    char_id,
+                    owner,
+                    name[:40],
+                    gender[:20],
+                    relation[:50],
+                    tone[:80],
+                    language[:20],
+                    encrypt_text(backstory[:600]),
+                    encrypt_text("[]"),
+                    1 if is_preset else 0,
+                    now,
+                ),
+            )
+            conn.commit()
+            row = conn.execute("SELECT * FROM personal_characters WHERE id=?", (char_id,)).fetchone()
+            return _row_to_pchar(row)
+        finally:
+            conn.close()
+
+
+def db_delete_personal_char(char_id: str, owner: str) -> bool:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            cur = conn.execute(
+                "DELETE FROM personal_characters WHERE id=? AND owner=?",
+                (char_id, owner),
+            )
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+
+def db_update_personal_memory(char_id: str, owner: str, memory_items: List[str]) -> None:
+    clean = [str(x).strip()[:140] for x in (memory_items or []) if str(x).strip()][-12:]
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            conn.execute(
+                "UPDATE personal_characters SET memory_enc=? WHERE id=? AND owner=?",
+                (encrypt_text(json.dumps(clean, ensure_ascii=False)), char_id, owner),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+
+def db_list_personal_msgs(char_id: str, owner: str, limit: int = 200) -> List[Dict[str, Any]]:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            rows = conn.execute(
+                "SELECT * FROM personal_messages WHERE character_id=? AND owner=? ORDER BY created_at ASC LIMIT ?",
+                (char_id, owner, limit),
+            ).fetchall()
+            out: List[Dict[str, Any]] = []
+            for r in rows:
+                raw = decrypt_text(r["bubbles_json_enc"]) if r["bubbles_json_enc"] else "[]"
+                try:
+                    bubbles = json.loads(raw)
+                    if not isinstance(bubbles, list):
+                        bubbles = [str(bubbles)]
+                except Exception:
+                    bubbles = [raw] if raw else []
+                out.append(
+                    {
+                        "id": r["id"],
+                        "character_id": r["character_id"],
+                        "role": r["role"],
+                        "bubbles": [str(b) for b in bubbles if str(b).strip()],
+                        "created_at": int(r["created_at"]),
+                    }
+                )
+            return out
+        finally:
+            conn.close()
+
+
+def db_add_personal_msg(msg_id: str, char_id: str, owner: str, role: str, bubbles: List[str]) -> Dict[str, Any]:
+    now = int(time.time())
+    clean = [str(b).strip() for b in bubbles if str(b).strip()][:4]
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            conn.execute(
+                """
+                INSERT INTO personal_messages (id, character_id, owner, role, bubbles_json_enc, created_at)
+                VALUES (?, ?, ?, ?, ?, ?)
+                """,
+                (msg_id, char_id, owner, role, encrypt_text(json.dumps(clean, ensure_ascii=False)), now),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+    return {"id": msg_id, "character_id": char_id, "role": role, "bubbles": clean, "created_at": now}
+
+
+def db_clear_personal_msgs(char_id: str, owner: str) -> None:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            conn.execute("DELETE FROM personal_messages WHERE character_id=? AND owner=?", (char_id, owner))
+            conn.commit()
         finally:
             conn.close()
 

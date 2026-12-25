@@ -408,8 +408,9 @@ def _build_system_prompt(
             f"7. IMPORTANT: Respond strictly in natural, fluent {lang_label}. "
             "Use the proper native script for prose. Keep code blocks, URLs, filenames, and inline citations exact."
         )
+    from app.safety import GLOBAL_SAFETY_SYSTEM_RULE
     vibe_rule = PERSONALITIES.get((personality or "friendly").strip().lower(), PERSONALITIES["friendly"])
-    parts = [SYSTEM_PROMPT, lang_rule, vibe_rule]
+    parts = [SYSTEM_PROMPT, GLOBAL_SAFETY_SYSTEM_RULE, lang_rule, vibe_rule]
     mode_rule = CUSTOM_MODES.get((custom_mode or "general").strip().lower(), "")
     if mode_rule:
         parts.append(mode_rule)

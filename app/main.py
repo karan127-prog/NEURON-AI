@@ -34,6 +34,8 @@ from app.auth import (
     update_user_profile,
     verify_chat_lock_pin,
 )
+from app.personal import ensure_preset_characters, generate_personal_reply
+from app.safety import check_safety
 from app.oauth import (
     build_oauth_authorize_url,
     create_and_send_email_otp,
@@ -45,8 +47,15 @@ from app.oauth import (
 from app.charts import build_chart_spec_prompt, create_chart_png
 from app.config import DATA_DIR, STATIC_DIR, UPLOADS_DIR, get_public_status, get_settings, mask_secret, update_settings
 from app.db import (
+    db_clear_personal_msgs,
+    db_create_personal_char,
+    db_delete_personal_char,
     db_get_guest_count,
+    db_get_personal_char,
     db_consume_guest_message,
+    db_add_personal_msg,
+    db_list_personal_chars,
+    db_list_personal_msgs,
     db_add_memory,
     db_add_reminder,
     db_add_saved_message,
@@ -427,6 +436,20 @@ class ProfileUpdateRequest(BaseModel):
     display_name: str = Field(..., min_length=1, max_length=50)
 
 
+class PersonalCharRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=40)
+    gender: Optional[str] = Field("", max_length=20)
+    relation: Optional[str] = Field("Best Friend", max_length=50)
+    tone: Optional[str] = Field("Warm, supportive, natural listener", max_length=80)
+    language: Optional[str] = Field("hinglish", max_length=20)
+    backstory: Optional[str] = Field("", max_length=600)
+
+
+class PersonalChatRequest(BaseModel):
+    character_id: str = Field(..., min_length=2, max_length=64)
+    message: str = Field(..., min_length=1, max_length=2000)
+
+
 class AuthRegisterRequest(BaseModel):
     username: str
     password: str
@@ -588,12 +611,13 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "2.9.0"
-APP_UPDATE_NOTES = "Personal name onboarding — NEURON AI now remembers & greets you by name!"
+APP_VERSION = "3.0.0"
+APP_UPDATE_NOTES = "Introducing Personal Space — WhatsApp-style caring companion & roleplay chat + global safety filters!"
 APP_CHANGELOG = [
-    "New sign-ups are asked 'What should I call you?' right after joining.",
-    "Personalized welcome greeting with your name every time you open a new chat.",
-    "NEURON AI warmly greets and addresses you by name inside conversations.",
+    "New dedicated Personal Space tab (login required): unlimited text-only companion & roleplay chat.",
+    "4 ready-made characters (Aarav, Meera, Kabir, Anaya) plus Create Your Own Character.",
+    "Human-like short replies in 2–3 WhatsApp-style bubbles with last-15-user-message memory & Groq fallback.",
+    "Strict global safety policy blocking sexual content & abusive language across all of NEURON AI.",
 ]
 
 
@@ -1465,6 +1489,21 @@ def api_delete_generated(gen_id: str, user: Dict[str, Any] = Depends(require_use
 
 @app.post("/api/chat/stream")
 def api_chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse:
+    safety_status, safety_reply = check_safety(payload.message)
+    if safety_status != "ok" and safety_reply:
+        def safe_event():
+            yield json.dumps({"type": "start"}) + "\n"
+            yield json.dumps({"type": "chunk", "text": safety_reply}, ensure_ascii=False) + "\n"
+            yield json.dumps(
+                {"type": "done", "provider": "neuron", "model": "safety", "sources": [], "web_sources": [], "ttft_ms": 5, "elapsed_ms": 5},
+                ensure_ascii=False,
+            ) + "\n"
+        return StreamingResponse(
+            safe_event(),
+            media_type="application/x-ndjson",
+            headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+        )
+
     user = get_session_user(request.cookies.get(SESSION_COOKIE_NAME))
     is_guest = user is None
     guest_raw_id = ""
@@ -1677,3 +1716,99 @@ def api_chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse
     if set_new_guest_cookie and guest_raw_id:
         _set_guest_cookie(stream_resp, guest_raw_id)
     return stream_resp
+
+
+# ---------------------------------------------------------------------------
+# Personal Space API (Login Strictly Required · Text-Only · Unlimited)
+# ---------------------------------------------------------------------------
+@app.get("/api/personal/characters")
+def api_personal_list_chars(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    return {"characters": ensure_preset_characters(user["username"])}
+
+
+@app.post("/api/personal/characters")
+def api_personal_create_char(payload: PersonalCharRequest, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    combined = f"{payload.name} {payload.relation} {payload.tone} {payload.backstory}"
+    status, msg = check_safety(combined)
+    if status in {"sexual", "abusive"}:
+        raise HTTPException(status_code=400, detail=msg or "Please keep character details respectful and safe.")
+    lang = (payload.language or "hinglish").strip().lower()
+    if lang not in INDIAN_LANGUAGES:
+        lang = "hinglish"
+    char = db_create_personal_char(
+        char_id=f"pc_{uuid.uuid4().hex[:10]}",
+        owner=user["username"],
+        name=payload.name.strip(),
+        gender=(payload.gender or "").strip(),
+        relation=(payload.relation or "Friend").strip(),
+        tone=(payload.tone or "Warm, supportive").strip(),
+        language=lang,
+        backstory=(payload.backstory or "").strip(),
+        is_preset=False,
+    )
+    return {"character": char}
+
+
+@app.delete("/api/personal/characters/{char_id}")
+def api_personal_delete_char(char_id: str, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    if not db_delete_personal_char(char_id, user["username"]):
+        raise HTTPException(status_code=404, detail="Character not found.")
+    return {"ok": True}
+
+
+@app.get("/api/personal/messages/{char_id}")
+def api_personal_list_msgs(char_id: str, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    char = db_get_personal_char(char_id, user["username"])
+    if not char:
+        raise HTTPException(status_code=404, detail="Character not found.")
+    return {"character": char, "messages": db_list_personal_msgs(char_id, user["username"], limit=200)}
+
+
+@app.delete("/api/personal/messages/{char_id}")
+def api_personal_clear_msgs(char_id: str, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    char = db_get_personal_char(char_id, user["username"])
+    if not char:
+        raise HTTPException(status_code=404, detail="Character not found.")
+    db_clear_personal_msgs(char_id, user["username"])
+    return {"ok": True}
+
+
+@app.post("/api/personal/chat")
+def api_personal_chat(payload: PersonalChatRequest, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    char = db_get_personal_char(payload.character_id, user["username"])
+    if not char:
+        raise HTTPException(status_code=404, detail="Character not found.")
+
+    text = payload.message.strip()
+    if not text:
+        raise HTTPException(status_code=400, detail="Message cannot be empty.")
+
+    user_msg = db_add_personal_msg(f"pm_{uuid.uuid4().hex[:10]}", char["id"], user["username"], "user", [text])
+
+    safety_status, safety_reply = check_safety(text)
+    if safety_status != "ok" and safety_reply:
+        safe_bubbles = [b.strip() for b in safety_reply.split("\n\n") if b.strip()][:3]
+        ai_msg = db_add_personal_msg(f"pm_{uuid.uuid4().hex[:10]}", char["id"], user["username"], "assistant", safe_bubbles)
+        return {"user_message": user_msg, "assistant_message": ai_msg, "provider": "neuron", "model": "safety"}
+
+    all_msgs = db_list_personal_msgs(char["id"], user["username"], limit=120)
+    # Exclude the user message we just saved so generate_personal_reply appends it cleanly as the final turn
+    prior_msgs = [m for m in all_msgs if m["id"] != user_msg["id"]]
+    try:
+        res = generate_personal_reply(
+            char=char,
+            owner=user["username"],
+            user_name=user.get("display_name") or "",
+            all_messages=prior_msgs,
+            user_msg=text,
+        )
+    except Exception as e:
+        raise HTTPException(status_code=503, detail=str(e))
+
+    ai_msg = db_add_personal_msg(f"pm_{uuid.uuid4().hex[:10]}", char["id"], user["username"], "assistant", res["bubbles"])
+    return {
+        "user_message": user_msg,
+        "assistant_message": ai_msg,
+        "provider": res["provider"],
+        "model": res["model"],
+    }
