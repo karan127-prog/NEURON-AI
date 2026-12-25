@@ -705,7 +705,7 @@ def serve_assetlinks() -> FileResponse:
     return FileResponse(
         STATIC_DIR / ".well-known" / "assetlinks.json",
         media_type="application/json",
-        headers={"Cache-Control": "public, max-age=86400"},
+        headers={"Cache-Control": "public, max-age=300"},
     )
 
 
