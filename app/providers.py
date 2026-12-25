@@ -659,20 +659,33 @@ def stream_reply(
     if provider == "gemini":
         # When Tavily web_context is already provided, don't invoke Gemini's paid GoogleSearch tool
         use_gemini_native_search = web_search and not web_context and not s.get("TAVILY_API_KEY")
-        yield from _stream_gemini(
-            s,
-            model,
-            user_prompt,
-            history,
-            attached_files,
-            speed_mode=speed_mode,
-            web_search=use_gemini_native_search,
-            language=language,
-            personality=personality,
-            custom_mode=custom_mode,
-            memory_text=memory_text,
-        )
-        return
+        try:
+            yield from _stream_gemini(
+                s,
+                model,
+                user_prompt,
+                history,
+                attached_files,
+                speed_mode=speed_mode,
+                web_search=use_gemini_native_search,
+                language=language,
+                personality=personality,
+                custom_mode=custom_mode,
+                memory_text=memory_text,
+            )
+            return
+        except ProviderError as gem_err:
+            # #10 Free Multi-Brain Auto-Fallback: if Gemini hits quota/503 and Groq/OpenRouter/NVIDIA key is configured, switch seamlessly!
+            err_low = str(gem_err).lower()
+            fallback_ok = bool(s.get("OPENAI_COMPAT_API_KEY") and s.get("OPENAI_COMPAT_BASE_URL"))
+            if fallback_ok and any(k in err_low for k in ("quota", "rate limit", "busy", "429", "503", "unavailable")):
+                print(f"[NEURON] Gemini fallback -> openai_compat ({gem_err})", flush=True)
+                yield from _stream_openai_compat(
+                    s, None, user_prompt, history, attached_files,
+                    language=language, personality=personality, custom_mode=custom_mode, memory_text=memory_text,
+                )
+                return
+            raise
 
     if provider == "openai_compat":
         yield from _stream_openai_compat(

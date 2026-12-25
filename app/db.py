@@ -292,6 +292,26 @@ def init_db() -> None:
                     FOREIGN KEY (owner) REFERENCES users(username) ON DELETE CASCADE
                 );
                 CREATE INDEX IF NOT EXISTS idx_reminders_owner ON reminders(owner, done, due_at ASC);
+
+                CREATE TABLE IF NOT EXISTS saved_messages (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    owner TEXT NOT NULL,
+                    content_enc TEXT NOT NULL,
+                    note_enc TEXT NOT NULL DEFAULT '',
+                    created_at INTEGER NOT NULL,
+                    FOREIGN KEY (owner) REFERENCES users(username) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_saved_owner ON saved_messages(owner, id DESC);
+
+                CREATE TABLE IF NOT EXISTS shared_chats (
+                    token TEXT PRIMARY KEY,
+                    owner TEXT NOT NULL,
+                    title_enc TEXT NOT NULL,
+                    messages_json_enc TEXT NOT NULL,
+                    created_at INTEGER NOT NULL,
+                    FOREIGN KEY (owner) REFERENCES users(username) ON DELETE CASCADE
+                );
+                CREATE INDEX IF NOT EXISTS idx_shared_owner ON shared_chats(owner, created_at DESC);
                 """
             )
             # Safe additive schema upgrades for existing neuron.db / Postgres DBs
@@ -299,8 +319,10 @@ def init_db() -> None:
             _ensure_column(conn, "users", "chat_lock_hash", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "users", "chat_lock_salt", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "users", "gemini_api_key_enc", "TEXT NOT NULL DEFAULT ''")
+            _ensure_column(conn, "users", "biometric_cred_id", "TEXT NOT NULL DEFAULT ''")
             _ensure_column(conn, "chats", "pinned", "INTEGER NOT NULL DEFAULT 0")
             _ensure_column(conn, "chats", "locked", "INTEGER NOT NULL DEFAULT 0")
+            _ensure_column(conn, "chats", "folder", "TEXT NOT NULL DEFAULT ''")
             conn.commit()
             if not is_postgres():
                 _migrate_legacy_json(conn)
@@ -860,12 +882,13 @@ def db_list_chats(owner: str, include_locked_content: bool = False) -> List[Dict
         conn = get_conn()
         try:
             chat_rows = conn.execute(
-                "SELECT id, title_enc, custom_title, pinned, locked, created_at, updated_at FROM chats WHERE owner=? ORDER BY pinned DESC, updated_at DESC LIMIT 80",
+                "SELECT id, title_enc, custom_title, pinned, locked, folder, created_at, updated_at FROM chats WHERE owner=? ORDER BY pinned DESC, updated_at DESC LIMIT 80",
                 (owner,),
             ).fetchall()
             result: List[Dict[str, Any]] = []
             for cr in chat_rows:
                 is_locked = bool(cr["locked"])
+                folder_val = str(cr["folder"] or "")
                 if is_locked and not include_locked_content:
                     result.append(
                         {
@@ -874,6 +897,7 @@ def db_list_chats(owner: str, include_locked_content: bool = False) -> List[Dict
                             "customTitle": True,
                             "pinned": bool(cr["pinned"]),
                             "locked": True,
+                            "folder": "",
                             "createdAt": int(cr["created_at"]) * 1000,
                             "updatedAt": int(cr["updated_at"]) * 1000,
                             "messages": [],
@@ -888,6 +912,7 @@ def db_list_chats(owner: str, include_locked_content: bool = False) -> List[Dict
                         "customTitle": bool(cr["custom_title"]),
                         "pinned": bool(cr["pinned"]),
                         "locked": is_locked,
+                        "folder": folder_val,
                         "createdAt": int(cr["created_at"]) * 1000,
                         "updatedAt": int(cr["updated_at"]) * 1000,
                         "messages": messages,
@@ -903,7 +928,7 @@ def db_get_chat(owner: str, chat_id: str) -> Optional[Dict[str, Any]]:
         conn = get_conn()
         try:
             cr = conn.execute(
-                "SELECT id, owner, title_enc, custom_title, pinned, locked, created_at, updated_at FROM chats WHERE id=? AND owner=?",
+                "SELECT id, owner, title_enc, custom_title, pinned, locked, folder, created_at, updated_at FROM chats WHERE id=? AND owner=?",
                 (chat_id, owner),
             ).fetchone()
             if not cr:
@@ -914,6 +939,7 @@ def db_get_chat(owner: str, chat_id: str) -> Optional[Dict[str, Any]]:
                 "customTitle": bool(cr["custom_title"]),
                 "pinned": bool(cr["pinned"]),
                 "locked": bool(cr["locked"]),
+                "folder": str(cr["folder"] or ""),
                 "createdAt": int(cr["created_at"]) * 1000,
                 "updatedAt": int(cr["updated_at"]) * 1000,
                 "messages": _load_chat_messages(conn, cr["id"]),
@@ -955,6 +981,7 @@ def db_upsert_chat(
     messages: List[Dict[str, Any]],
     custom_title: bool = False,
     pinned: Optional[bool] = None,
+    folder: Optional[str] = None,
     unlock_verified: bool = False,
 ) -> Dict[str, Any]:
     now = int(time.time())
@@ -964,7 +991,7 @@ def db_upsert_chat(
         conn = get_conn()
         try:
             existing = conn.execute(
-                "SELECT owner, created_at, pinned, locked FROM chats WHERE id=?",
+                "SELECT owner, created_at, pinned, locked, folder FROM chats WHERE id=?",
                 (clean_id,),
             ).fetchone()
             if existing and existing["owner"] != owner:
@@ -974,18 +1001,24 @@ def db_upsert_chat(
                 raise PermissionError("This private chat is locked. Unlock it first.")
             created_at = int(existing["created_at"]) if existing else now
             final_pinned = (1 if pinned else 0) if pinned is not None else (int(existing["pinned"]) if existing else 0)
+            final_folder = (
+                str(folder or "").strip().lower()[:24]
+                if folder is not None
+                else (str(existing["folder"] or "") if existing else "")
+            )
 
             conn.execute(
                 """
-                INSERT INTO chats (id, owner, title_enc, custom_title, pinned, locked, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                INSERT INTO chats (id, owner, title_enc, custom_title, pinned, locked, folder, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(id) DO UPDATE SET
                     title_enc=excluded.title_enc,
                     custom_title=excluded.custom_title,
                     pinned=excluded.pinned,
+                    folder=excluded.folder,
                     updated_at=excluded.updated_at
                 """,
-                (clean_id, owner, encrypt_text(clean_title), 1 if custom_title else 0, final_pinned, 1 if is_locked else 0, created_at, now),
+                (clean_id, owner, encrypt_text(clean_title), 1 if custom_title else 0, final_pinned, 1 if is_locked else 0, final_folder, created_at, now),
             )
             conn.execute("DELETE FROM messages WHERE chat_id=?", (clean_id,))
             for m in (messages or [])[-80:]:
@@ -1003,7 +1036,148 @@ def db_upsert_chat(
                     ),
                 )
             conn.commit()
-            return {"id": clean_id, "title": clean_title, "locked": is_locked, "updatedAt": now * 1000}
+            return {"id": clean_id, "title": clean_title, "locked": is_locked, "folder": final_folder, "updatedAt": now * 1000}
+        finally:
+            conn.close()
+
+
+# ---------------------------------------------------------------------------
+# Saved / Starred Messages, Shared Read-Only Chats, Announcements & Biometrics
+# ---------------------------------------------------------------------------
+def db_add_saved_message(owner: str, content: str, note: str = "") -> Dict[str, Any]:
+    clean = str(content or "").strip()[:8000]
+    clean_note = str(note or "").strip()[:120]
+    now = int(time.time())
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            if is_postgres():
+                row = conn.execute(
+                    "INSERT INTO saved_messages (owner, content_enc, note_enc, created_at) VALUES (?, ?, ?, ?) RETURNING id",
+                    (owner, encrypt_text(clean), encrypt_text(clean_note), now),
+                ).fetchone()
+                new_id = int(row["id"]) if row else 0
+            else:
+                cur = conn.execute(
+                    "INSERT INTO saved_messages (owner, content_enc, note_enc, created_at) VALUES (?, ?, ?, ?)",
+                    (owner, encrypt_text(clean), encrypt_text(clean_note), now),
+                )
+                new_id = int(cur.lastrowid)
+            conn.commit()
+            return {"id": new_id, "content": clean, "note": clean_note, "created_at": now}
+        finally:
+            conn.close()
+
+
+def db_list_saved_messages(owner: str) -> List[Dict[str, Any]]:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            rows = conn.execute(
+                "SELECT id, content_enc, note_enc, created_at FROM saved_messages WHERE owner=? ORDER BY id DESC LIMIT 100",
+                (owner,),
+            ).fetchall()
+            return [
+                {
+                    "id": int(r["id"]),
+                    "content": decrypt_text(r["content_enc"], ""),
+                    "note": decrypt_text(r["note_enc"], ""),
+                    "created_at": int(r["created_at"]),
+                }
+                for r in rows
+            ]
+        finally:
+            conn.close()
+
+
+def db_delete_saved_message(owner: str, saved_id: int) -> bool:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            cur = conn.execute("DELETE FROM saved_messages WHERE id=? AND owner=?", (int(saved_id), owner))
+            conn.commit()
+            return cur.rowcount > 0
+        finally:
+            conn.close()
+
+
+def db_create_shared_chat(owner: str, token: str, title: str, messages: List[Dict[str, Any]]) -> Dict[str, Any]:
+    now = int(time.time())
+    clean_msgs = [
+        {"role": "user" if m.get("role") == "user" else "assistant", "content": str(m.get("content") or "")}
+        for m in (messages or [])[-80:]
+    ]
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            conn.execute(
+                "INSERT INTO shared_chats (token, owner, title_enc, messages_json_enc, created_at) VALUES (?, ?, ?, ?, ?)",
+                (token, owner, encrypt_text(str(title or "Shared Chat")[:120]), encrypt_text(json.dumps(clean_msgs, ensure_ascii=False)), now),
+            )
+            conn.commit()
+            return {"token": token, "title": str(title or "Shared Chat")[:120], "created_at": now}
+        finally:
+            conn.close()
+
+
+def db_get_shared_chat(token: str) -> Optional[Dict[str, Any]]:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            row = conn.execute(
+                "SELECT token, title_enc, messages_json_enc, created_at FROM shared_chats WHERE token=?",
+                (token,),
+            ).fetchone()
+            if not row:
+                return None
+            try:
+                msgs = json.loads(decrypt_text(row["messages_json_enc"], "[]"))
+            except Exception:
+                msgs = []
+            return {
+                "token": row["token"],
+                "title": decrypt_text(row["title_enc"], "Shared Chat"),
+                "messages": msgs,
+                "created_at": int(row["created_at"]),
+            }
+        finally:
+            conn.close()
+
+
+def db_get_announcement() -> Dict[str, Any]:
+    raw = db_get_meta("announcement", "")
+    if not raw:
+        return {"text": "", "updated_at": 0}
+    try:
+        data = json.loads(raw)
+        return {"text": str(data.get("text") or "").strip(), "updated_at": int(data.get("updated_at") or 0)}
+    except Exception:
+        return {"text": str(raw).strip(), "updated_at": 0}
+
+
+def db_set_announcement(text: str) -> Dict[str, Any]:
+    clean = str(text or "").strip()[:300]
+    payload = {"text": clean, "updated_at": int(time.time()) if clean else 0}
+    db_set_meta("announcement", json.dumps(payload, ensure_ascii=False))
+    return payload
+
+
+def db_get_biometric_cred(username: str) -> str:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            row = conn.execute("SELECT biometric_cred_id FROM users WHERE username=?", (username,)).fetchone()
+            return str(row["biometric_cred_id"] or "") if row else ""
+        finally:
+            conn.close()
+
+
+def db_set_biometric_cred(username: str, cred_id: str) -> None:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            conn.execute("UPDATE users SET biometric_cred_id=? WHERE username=?", (str(cred_id or "")[:512], username))
+            conn.commit()
         finally:
             conn.close()
 

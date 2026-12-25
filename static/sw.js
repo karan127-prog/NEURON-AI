@@ -1,8 +1,8 @@
-const CACHE_NAME = "neuron-ai-shell-v7";
+const CACHE_NAME = "neuron-ai-shell-v8";
 const PRECACHE = [
   "/",
-  "/static/styles.css?v=28",
-  "/static/app.js?v=30",
+  "/static/styles.css?v=31",
+  "/static/app.js?v=31",
   "/static/manifest.json",
   "/static/icon.svg",
   "/static/icon-192.png",
@@ -10,7 +10,6 @@ const PRECACHE = [
 ];
 
 self.addEventListener("install", (e) => {
-  // Pre-cache full app shell so launching on phone is instant (<30ms) with no blank screen or long loading line!
   e.waitUntil(
     caches.open(CACHE_NAME).then((cache) => cache.addAll(PRECACHE).catch(() => {}))
   );
@@ -32,18 +31,17 @@ self.addEventListener("message", (e) => {
 
 self.addEventListener("fetch", (e) => {
   const url = e.request.url;
-  // Never cache API, auth, privacy, or assetlinks requests
   if (
     e.request.method !== "GET" ||
     !url.startsWith(self.location.origin) ||
     url.includes("/api/") ||
     url.includes("/.well-known/") ||
-    url.includes("/privacy")
+    url.includes("/privacy") ||
+    url.includes("/share/")
   ) {
     return;
   }
 
-  // Instant Cache-First for app shell & static assets (eliminates blank screen + Chrome loading line!)
   e.respondWith(
     caches.match(e.request, { ignoreSearch: false }).then((cached) => {
       if (cached) return cached;

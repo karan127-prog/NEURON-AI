@@ -58,7 +58,9 @@
     autoSpeak: false,
     signupOpen: true,
     chatFilter: "",
+    activeFolder: "",
     pinSet: false,
+    biometricSet: false,
     unlockedTokens: {},
     pinModalMode: "unlock",
     pinTargetChatId: null,
@@ -112,8 +114,22 @@
     updateBannerNotes: document.getElementById("update-banner-notes"),
     updateApplyBtn: document.getElementById("update-apply-btn"),
     updateLaterBtn: document.getElementById("update-later-btn"),
+    settingsUpdateNowBtn: document.getElementById("settings-update-now-btn"),
     appVersionLabel: document.getElementById("app-version-label"),
     appUpdateStatus: document.getElementById("app-update-status"),
+    biometricEnableBtn: document.getElementById("biometric-enable-btn"),
+    pinBiometricBtn: document.getElementById("pin-biometric-btn"),
+    shareChatBtn: document.getElementById("share-chat-btn"),
+    mShareChatBtn: document.getElementById("m-share-chat-btn"),
+    folderPills: document.getElementById("folder-pills"),
+    slashMenu: document.getElementById("slash-menu"),
+    savedList: document.getElementById("saved-list"),
+    announceBanner: document.getElementById("announce-banner"),
+    announceBannerText: document.getElementById("announce-banner-text"),
+    announceCloseBtn: document.getElementById("announce-close-btn"),
+    adminAnnounceInput: document.getElementById("admin-announce-input"),
+    adminAnnounceSaveBtn: document.getElementById("admin-announce-save-btn"),
+    adminAnnounceClearBtn: document.getElementById("admin-announce-clear-btn"),
     installAppBtn: document.getElementById("install-app-btn"),
     checkUpdateBtn: document.getElementById("check-update-btn"),
     userGeminiKeyInput: document.getElementById("user-gemini-key-input"),
@@ -427,9 +443,14 @@
   function updateChatLockUI() {
     if (els.chatLockStatusText && els.chatLockPinBtn) {
       els.chatLockStatusText.textContent = state.pinSet
-        ? "PIN is active. Use 🔒 on any chat to hide it privately."
+        ? (state.biometricSet ? "PIN + Fingerprint Unlock active." : "PIN is active. Use 🔒 on any chat to hide it privately.")
         : "No PIN set yet. Lock any chat so others on this account can't read it.";
       els.chatLockPinBtn.textContent = state.pinSet ? "Change PIN" : "Set PIN";
+    }
+    if (els.biometricEnableBtn) {
+      const supported = Boolean(window.PublicKeyCredential && navigator.credentials);
+      els.biometricEnableBtn.classList.toggle("hidden", !state.pinSet || !supported);
+      els.biometricEnableBtn.textContent = state.biometricSet ? "Fingerprint ✓" : "Enable Fingerprint";
     }
     if (els.lockChatBtn) {
       const active = state.chats.find((c) => c.id === state.activeChatId);
@@ -451,6 +472,7 @@
     els.pinConfirmInput.value = "";
     els.pinCurrentGroup.classList.toggle("hidden", mode !== "change");
     els.pinConfirmGroup.classList.toggle("hidden", mode !== "set" && mode !== "change");
+    els.pinBiometricBtn?.classList.toggle("hidden", !(mode === "unlock" && state.biometricSet && window.PublicKeyCredential));
 
     if (mode === "set") {
       els.pinModalTitle.textContent = "🔒 Set Chat Lock PIN";
@@ -529,6 +551,7 @@
           title: chat.title || "New Chat",
           customTitle: Boolean(chat.customTitle),
           pinned: Boolean(chat.pinned),
+          folder: String(chat.folder || ""),
           messages: (chat.messages || []).filter((m) => !m.streaming).slice(-80),
         }),
       });
@@ -581,6 +604,7 @@
         const data = await res.json();
         state.chats = data.chats || [];
         state.pinSet = Boolean(data.pin_set);
+        state.biometricSet = Boolean(data.biometric_set);
       }
     } catch {}
 
@@ -619,19 +643,23 @@
 
   function renderChatHistory() {
     const q = (state.chatFilter || "").trim().toLowerCase();
+    const fKey = (state.activeFolder || "").trim().toLowerCase();
     const sorted = [...state.chats].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
+    const byFolder = fKey
+      ? sorted.filter((c) => !(c.locked && !state.unlockedTokens[c.id]) && String(c.folder || "").toLowerCase() === fKey)
+      : sorted;
     const filtered = q
-      ? sorted.filter(
+      ? byFolder.filter(
           (c) =>
             !(c.locked && !state.unlockedTokens[c.id]) &&
             ((c.title || "").toLowerCase().includes(q) ||
               (c.messages || []).some((m) => (m.content || "").toLowerCase().includes(q)))
         )
-      : sorted;
+      : byFolder;
 
     els.chatsCount.textContent = String(state.chats.length);
     if (!filtered.length) {
-      els.chatHistoryList.innerHTML = `<div class="empty-history">${q ? "No matching chats" : "No chats yet"}</div>`;
+      els.chatHistoryList.innerHTML = `<div class="empty-history">${q || fKey ? "No matching chats" : "No chats yet"}</div>`;
       return;
     }
     els.chatHistoryList.innerHTML = "";
@@ -655,9 +683,11 @@
       }
 
       const icon = chat.locked ? "🔓 " : chat.pinned ? "📌 " : "💬 ";
+      const folderTag = chat.folder ? ` <span style="color:var(--text-muted);font-size:0.66rem;">[${escapeHtml(chat.folder)}]</span>` : "";
       item.innerHTML = `
-        <span class="chat-item-title" title="${escapeHtml(chat.title)}">${icon}${escapeHtml(chat.title)}</span>
+        <span class="chat-item-title" title="${escapeHtml(chat.title)}">${icon}${escapeHtml(chat.title)}${folderTag}</span>
         <div class="chat-item-actions">
+          <button class="folder" type="button" title="Move to folder (${escapeHtml(chat.folder || "None")})">📁</button>
           <button class="lock" type="button" title="${chat.locked ? "Re-lock chat" : "Lock private chat"}">🔒</button>
           ${chat.locked ? '<button class="removelock" type="button" title="Remove lock permanently">🗝</button>' : ""}
           <button class="pin" type="button" title="${chat.pinned ? "Unpin" : "Pin"}">${chat.pinned ? "📍" : "📌"}</button>
@@ -675,6 +705,14 @@
         renderChatHistory();
         renderMessages();
         updateChatLockUI();
+      });
+      item.querySelector(".folder").addEventListener("click", () => {
+        const order = ["", "study", "coding", "personal", "work"];
+        const cur = order.indexOf(String(chat.folder || "").toLowerCase());
+        chat.folder = order[(cur + 1) % order.length];
+        saveChats();
+        renderChatHistory();
+        syncChatToServer(chat);
       });
       item.querySelector(".lock").addEventListener("click", () => lockChatById(chat.id));
       const rmLockBtn = item.querySelector(".removelock");
@@ -1425,7 +1463,9 @@
         const actionsHtml = !msg.streaming && msg.content
           ? `<div class="msg-actions">
               <button type="button" class="msg-action-btn copy-btn">📋 Copy</button>
+              <button type="button" class="msg-action-btn save-msg-btn">★ Save</button>
               <button type="button" class="msg-action-btn speak-btn">${state.speakingMsgIdx === idx ? "⏹ Stop" : "🔊 Speak"}</button>
+              <button type="button" class="msg-action-btn mp3-btn" title="Download voice as MP3">⬇ MP3</button>
               <button type="button" class="msg-action-btn regen-btn">🔄 Regenerate</button>
             </div>`
           : "";
@@ -1450,9 +1490,44 @@
             setTimeout(() => (copyBtn.textContent = "📋 Copy"), 1200);
           });
         }
+        const saveMsgBtn = row.querySelector(".save-msg-btn");
+        if (saveMsgBtn) {
+          saveMsgBtn.addEventListener("click", async () => {
+            const res = await fetch("/api/saved", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ content: msg.content, note: "" }),
+            });
+            if (res.ok) {
+              saveMsgBtn.textContent = "★ Saved";
+              setTimeout(() => (saveMsgBtn.textContent = "★ Save"), 1400);
+            }
+          });
+        }
         const speakBtn = row.querySelector(".speak-btn");
         if (speakBtn) {
           speakBtn.addEventListener("click", () => toggleSpeak(msg.content, idx));
+        }
+        const mp3Btn = row.querySelector(".mp3-btn");
+        if (mp3Btn) {
+          mp3Btn.addEventListener("click", async () => {
+            mp3Btn.textContent = "…";
+            try {
+              const blob = await fetchTtsBlob(stripMarkdownForSpeech(msg.content).slice(0, 1200));
+              const url = URL.createObjectURL(blob);
+              const a = document.createElement("a");
+              a.href = url;
+              a.download = `neuron_voice_${Date.now()}.mp3`;
+              document.body.appendChild(a);
+              a.click();
+              a.remove();
+              setTimeout(() => URL.revokeObjectURL(url), 1500);
+            } catch {
+              alert("Could not download MP3 right now.");
+            } finally {
+              mp3Btn.textContent = "⬇ MP3";
+            }
+          });
         }
         const regenBtn = row.querySelector(".regen-btn");
         if (regenBtn) {
@@ -1734,9 +1809,13 @@
     document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b.dataset.tab === tabId));
     document.querySelectorAll(".tab-pane").forEach((p) => p.classList.toggle("active", p.id === tabId));
     if (tabId === "tab-memory") loadMemory();
+    if (tabId === "tab-saved") loadSavedMessages();
     if (tabId === "tab-files") fetchFiles();
     if (tabId === "tab-reminders") loadReminders();
-    if (tabId === "tab-admin") loadAdminUsers();
+    if (tabId === "tab-admin") {
+      loadAdminUsers();
+      loadAnnouncement(true);
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -2068,6 +2147,7 @@
     await fetchFiles();
     await loadModels();
     await loadReminders();
+    await loadAnnouncement(false);
     if (!state._reminderTimer) {
       state._reminderTimer = setInterval(checkDueReminders, 20000);
     }
@@ -2617,6 +2697,11 @@
   });
 
   function showUpdateBanner(version, notes, force = false) {
+    // Always keep Settings -> Preferences "Update Now" visible whenever a newer version exists!
+    if (els.settingsUpdateNowBtn) {
+      els.settingsUpdateNowBtn.classList.remove("hidden");
+      els.settingsUpdateNowBtn.textContent = version ? `Update v${version}` : "Update Now";
+    }
     const dismissed = sessionStorage.getItem("neuron_dismissed_ver");
     if (!force && version && dismissed === version) return;
     if (els.updateBannerTitle) {
@@ -2628,11 +2713,20 @@
     els.updateBanner?.classList.remove("hidden");
   }
 
+  els.settingsUpdateNowBtn?.addEventListener("click", applyAppUpdate);
+
   els.updateLaterBtn?.addEventListener("click", () => {
     if (latestServerVersion) {
       sessionStorage.setItem("neuron_dismissed_ver", latestServerVersion);
     }
     els.updateBanner?.classList.add("hidden");
+    // Ensure Settings shows the Update Now button clearly after clicking Later!
+    if (els.settingsUpdateNowBtn) {
+      els.settingsUpdateNowBtn.classList.remove("hidden");
+    }
+    if (els.appUpdateStatus && latestServerVersion) {
+      els.appUpdateStatus.textContent = `Update v${latestServerVersion} skipped — tap Update Now whenever ready.`;
+    }
   });
 
   async function applyAppUpdate() {
@@ -2785,6 +2879,239 @@
       els.deleteAccountError.classList.remove("hidden");
     } finally {
       els.deleteAccountSubmitBtn.disabled = false;
+    }
+  });
+
+  // ---------------------------------------------------------------------------
+  // v2.3.0: Folders, Saved Messages, Share Link, Slash Commands, Announcements & Biometric Lock
+  // ---------------------------------------------------------------------------
+  els.folderPills?.querySelectorAll(".folder-pill").forEach((pill) => {
+    pill.addEventListener("click", () => {
+      state.activeFolder = pill.dataset.folder || "";
+      els.folderPills.querySelectorAll(".folder-pill").forEach((p) => p.classList.toggle("active", p === pill));
+      renderChatHistory();
+    });
+  });
+
+  async function loadSavedMessages() {
+    if (!els.savedList) return;
+    try {
+      const res = await fetch("/api/saved");
+      if (!res.ok) return;
+      const data = await res.json();
+      const items = data.items || [];
+      if (!items.length) {
+        els.savedList.innerHTML = '<div class="empty-history">No saved messages yet. Tap ★ Save on any reply!</div>';
+        return;
+      }
+      els.savedList.innerHTML = "";
+      for (const it of items) {
+        const card = document.createElement("div");
+        card.className = "saved-card";
+        card.innerHTML = `
+          <div class="saved-card-text">${escapeHtml(it.content)}</div>
+          <div class="saved-card-foot">
+            <span>${new Date((it.created_at || 0) * 1000).toLocaleString()}</span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn btn-secondary btn-sm copy-saved">Copy</button>
+              <button type="button" class="btn btn-secondary btn-sm del-saved">Delete</button>
+            </div>
+          </div>
+        `;
+        card.querySelector(".copy-saved").addEventListener("click", async (e) => {
+          await navigator.clipboard.writeText(it.content);
+          e.currentTarget.textContent = "Copied!";
+          setTimeout(() => (e.currentTarget.textContent = "Copy"), 1200);
+        });
+        card.querySelector(".del-saved").addEventListener("click", async () => {
+          await fetch(`/api/saved/${it.id}`, { method: "DELETE" });
+          loadSavedMessages();
+        });
+        els.savedList.appendChild(card);
+      }
+    } catch {}
+  }
+
+  async function shareActiveChat() {
+    if (!state.activeChatId) {
+      alert("Start a chat first to share it!");
+      return;
+    }
+    const tok = state.unlockedTokens[state.activeChatId];
+    const headers = tok ? { "X-Chat-Unlock-Token": tok } : {};
+    const res = await fetch(`/api/chats/${encodeURIComponent(state.activeChatId)}/share`, { method: "POST", headers });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      alert(data.detail || "Could not create share link.");
+      return;
+    }
+    const fullUrl = `${window.location.origin}${data.url}`;
+    try { await navigator.clipboard.writeText(fullUrl); } catch {}
+    prompt("Read-only share link copied! Share this link:", fullUrl);
+  }
+  els.shareChatBtn?.addEventListener("click", shareActiveChat);
+  els.mShareChatBtn?.addEventListener("click", () => { closeMobileDrawer(); shareActiveChat(); });
+
+  async function loadAnnouncement(fillAdmin = false) {
+    try {
+      const res = await fetch("/api/announcement", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      const txt = String(data.text || "").trim();
+      if (fillAdmin && els.adminAnnounceInput) els.adminAnnounceInput.value = txt;
+      const seenKey = `neuron_ann_dismissed_${data.updated_at || 0}`;
+      if (txt && sessionStorage.getItem(seenKey) !== "1") {
+        els.announceBannerText.textContent = txt;
+        els.announceBanner.classList.remove("hidden");
+        els.announceCloseBtn.onclick = () => {
+          sessionStorage.setItem(seenKey, "1");
+          els.announceBanner.classList.add("hidden");
+        };
+      } else if (!txt) {
+        els.announceBanner?.classList.add("hidden");
+      }
+    } catch {}
+  }
+
+  els.adminAnnounceSaveBtn?.addEventListener("click", async () => {
+    const text = (els.adminAnnounceInput?.value || "").trim();
+    const res = await fetch("/api/admin/announcement", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text }),
+    });
+    if (res.ok) {
+      loadAnnouncement(false);
+      els.adminFeedback.textContent = text ? "Announcement published to all users!" : "Announcement cleared.";
+      els.adminFeedback.className = "settings-feedback ok";
+    }
+  });
+  els.adminAnnounceClearBtn?.addEventListener("click", async () => {
+    els.adminAnnounceInput.value = "";
+    await fetch("/api/admin/announcement", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text: "" }),
+    });
+    els.announceBanner?.classList.add("hidden");
+  });
+
+  // Slash Commands Palette (/)
+  const SLASH_COMMANDS = [
+    { cmd: "/pdf", desc: "Create a PDF document", fill: "Create a clean PDF about " },
+    { cmd: "/xlsx", desc: "Create an Excel sheet", fill: "Create an Excel spreadsheet for " },
+    { cmd: "/ppt", desc: "Create a PowerPoint deck", fill: "Create a PowerPoint presentation on " },
+    { cmd: "/docx", desc: "Create a Word document", fill: "Create a Word document for " },
+    { cmd: "/image", desc: "Generate an AI image", fill: "Create an image of " },
+    { cmd: "/chart", desc: "Build a bar/line/pie chart", fill: "Create a chart showing " },
+    { cmd: "/ocr", desc: "Extract handwritten notes to text", fill: "Read the attached image/photo accurately and convert all handwritten or printed text into clean structured notes." },
+    { cmd: "/code", desc: "Write clean commented code", fill: "Write clean, working code with explanation for: " },
+    { cmd: "/summarize", desc: "Summarize text or file", fill: "Summarize the following clearly in bullet points: " },
+    { cmd: "/hinglish", desc: "Reply in casual Hinglish", fill: "Mujhe simple Hinglish mein samjhao: " },
+    { cmd: "/translate", desc: "Translate accurately", fill: "Translate this naturally: " },
+  ];
+
+  function updateSlashMenu() {
+    if (!els.slashMenu) return;
+    const val = els.chatInput.value || "";
+    if (!val.startsWith("/") || val.includes("\n") || val.length > 18) {
+      els.slashMenu.classList.add("hidden");
+      return;
+    }
+    const q = val.toLowerCase();
+    const matches = SLASH_COMMANDS.filter((c) => c.cmd.startsWith(q));
+    if (!matches.length) {
+      els.slashMenu.classList.add("hidden");
+      return;
+    }
+    els.slashMenu.innerHTML = "";
+    for (const m of matches) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "slash-item";
+      btn.innerHTML = `<strong>${escapeHtml(m.cmd)}</strong><span>${escapeHtml(m.desc)}</span>`;
+      btn.addEventListener("click", () => {
+        els.chatInput.value = m.fill;
+        els.slashMenu.classList.add("hidden");
+        els.chatInput.focus();
+      });
+      els.slashMenu.appendChild(btn);
+    }
+    els.slashMenu.classList.remove("hidden");
+  }
+  els.chatInput.addEventListener("input", updateSlashMenu);
+
+  // Biometric / Fingerprint Unlock (WebAuthn Platform Authenticator)
+  const bufToB64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  const b64ToBuf = (b64) => Uint8Array.from(atob(b64.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+
+  els.biometricEnableBtn?.addEventListener("click", async () => {
+    try {
+      const challenge = crypto.getRandomValues(new Uint8Array(32));
+      const userId = new TextEncoder().encode(state.user?.username || "neuron-user");
+      const cred = await navigator.credentials.create({
+        publicKey: {
+          challenge,
+          rp: { name: "NEURON AI" },
+          user: { id: userId, name: state.user?.username || "user", displayName: state.user?.display_name || "User" },
+          pubKeyCredParams: [{ alg: -7, type: "public-key" }, { alg: -257, type: "public-key" }],
+          authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required" },
+          timeout: 60000,
+        },
+      });
+      const credId = bufToB64(cred.rawId);
+      const res = await fetch("/api/chat-lock/biometric", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cred_id: credId }),
+      });
+      if (res.ok) {
+        state.biometricSet = true;
+        localStorage.setItem(`neuron_bio_${state.user?.username}`, credId);
+        updateChatLockUI();
+        alert("Fingerprint / Device Unlock enabled for Private Chats!");
+      }
+    } catch (err) {
+      alert("Fingerprint setup was cancelled or isn't supported on this device.");
+    }
+  });
+
+  els.pinBiometricBtn?.addEventListener("click", async () => {
+    const cid = state.pinTargetChatId;
+    if (!cid) return;
+    try {
+      const savedId = localStorage.getItem(`neuron_bio_${state.user?.username}`);
+      if (!savedId) throw new Error("Fingerprint not registered on this device yet.");
+      const challenge = crypto.getRandomValues(new Uint8Array(32));
+      const assertion = await navigator.credentials.get({
+        publicKey: {
+          challenge,
+          allowCredentials: [{ id: b64ToBuf(savedId), type: "public-key" }],
+          userVerification: "required",
+          timeout: 60000,
+        },
+      });
+      const credId = bufToB64(assertion.rawId);
+      const res = await fetch(`/api/chats/${encodeURIComponent(cid)}/unlock-biometric`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ cred_id: credId }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "Fingerprint unlock failed.");
+      state.unlockedTokens[cid] = data.unlock_token;
+      const idx = state.chats.findIndex((c) => c.id === cid);
+      if (idx >= 0) state.chats[idx] = { ...data.chat, locked: true };
+      else state.chats.unshift({ ...data.chat, locked: true });
+      state.activeChatId = cid;
+      state.messages = [...((data.chat && data.chat.messages) || [])];
+      els.pinModal.classList.add("hidden");
+      renderChatHistory();
+      renderMessages();
+      updateChatLockUI();
+    } catch (err) {
+      els.pinError.textContent = err.message || "Fingerprint failed — use your PIN instead.";
+      els.pinError.classList.remove("hidden");
     }
   });
 

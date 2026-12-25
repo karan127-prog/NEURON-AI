@@ -15,7 +15,7 @@
   <link rel="manifest" href="/static/manifest.json" />
   <link rel="icon" type="image/png" href="/static/icon-192.png" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg" />
-  <link rel="stylesheet" href="/static/styles.css?v=28" />
+  <link rel="stylesheet" href="/static/styles.css?v=31" />
 </head>
 <body>
   <!-- Native-style App Launch Splash Screen -->
@@ -145,7 +145,7 @@
 
       <div class="mobile-drawer-tools mobile-only">
         <button id="m-open-files-btn" type="button" class="drawer-tool-btn">Files</button>
-        <button id="m-export-md-btn" type="button" class="drawer-tool-btn">MD</button>
+        <button id="m-share-chat-btn" type="button" class="drawer-tool-btn">Share</button>
         <button id="m-export-pdf-btn" type="button" class="drawer-tool-btn">PDF</button>
         <button id="m-clear-chat-btn" type="button" class="drawer-tool-btn">Clear</button>
       </div>
@@ -156,6 +156,13 @@
           <span id="chats-count" class="section-count">0</span>
         </div>
         <input id="chat-search-input" type="search" class="chat-search" placeholder="Search chats..." aria-label="Search chats" />
+        <div id="folder-pills" class="folder-pills" role="group" aria-label="Chat folders">
+          <button type="button" class="folder-pill active" data-folder="">All</button>
+          <button type="button" class="folder-pill" data-folder="study">Study</button>
+          <button type="button" class="folder-pill" data-folder="coding">Coding</button>
+          <button type="button" class="folder-pill" data-folder="personal">Personal</button>
+          <button type="button" class="folder-pill" data-folder="work">Work</button>
+        </div>
         <div id="chat-history-list" class="chat-history-list">
           <div class="empty-history">No chats yet</div>
         </div>
@@ -188,6 +195,7 @@
         </div>
         <div class="topbar-right">
           <button id="lock-chat-btn" class="text-btn hidden" type="button" title="Lock this private chat">🔒 Lock</button>
+          <button id="share-chat-btn" class="text-btn desktop-only" type="button" title="Create read-only share link">Share</button>
           <button id="export-md-btn" class="text-btn desktop-only" title="Export chat as Markdown">Export MD</button>
           <button id="export-pdf-btn" class="text-btn desktop-only" title="Export chat as PDF">Export PDF</button>
           <button id="open-files-btn" class="text-btn desktop-only">Files</button>
@@ -195,6 +203,11 @@
           <button id="mobile-new-chat-btn" class="icon-btn ghost-btn mobile-only" type="button" aria-label="New chat">＋</button>
         </div>
       </header>
+
+      <div id="announce-banner" class="announce-banner hidden" role="status">
+        <span id="announce-banner-text"></span>
+        <button id="announce-close-btn" type="button" aria-label="Dismiss">✕</button>
+      </div>
 
       <div id="reminder-toast" class="reminder-toast hidden">
         <span id="reminder-toast-text">⏰ Reminder</span>
@@ -254,6 +267,9 @@
         <div id="attached-chips" class="attached-chips hidden"></div>
         <div id="upload-status" class="upload-toast hidden"></div>
 
+        <!-- Slash Command Palette (shown when typing /) -->
+        <div id="slash-menu" class="slash-menu hidden" role="menu"></div>
+
         <!-- Compact Create Popover (hidden until ✨ clicked) -->
         <div id="create-menu" class="create-menu hidden" role="menu">
           <button type="button" class="create-pill" data-create="image">🖼️ Create Image</button>
@@ -295,6 +311,7 @@
 
       <div class="tabs-bar" role="tablist">
         <button type="button" class="tab-btn active" data-tab="tab-prefs">Preferences</button>
+        <button type="button" class="tab-btn" data-tab="tab-saved">Saved</button>
         <button type="button" class="tab-btn" data-tab="tab-files">Files</button>
         <button type="button" class="tab-btn" data-tab="tab-memory">Memory</button>
         <button type="button" class="tab-btn" data-tab="tab-reminders">Reminders</button>
@@ -384,7 +401,10 @@
               <strong>🔒 Private Chat Lock PIN</strong>
               <div id="chat-lock-status-text" class="field-help">No PIN set yet. Lock any chat so others on this account can't read it.</div>
             </div>
-            <button id="chat-lock-pin-btn" type="button" class="btn btn-secondary btn-sm">Set PIN</button>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+              <button id="biometric-enable-btn" type="button" class="btn btn-secondary btn-sm hidden">Fingerprint</button>
+              <button id="chat-lock-pin-btn" type="button" class="btn btn-secondary btn-sm">Set PIN</button>
+            </div>
           </div>
 
           <div class="chat-lock-row app-update-card">
@@ -393,6 +413,7 @@
               <div id="app-update-status" class="field-help">Auto-updates enabled via server sync.</div>
             </div>
             <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;">
+              <button id="settings-update-now-btn" type="button" class="btn btn-primary btn-sm hidden">Update Now</button>
               <button id="install-app-btn" type="button" class="btn btn-primary btn-sm hidden">Install App</button>
               <button id="check-update-btn" type="button" class="btn btn-secondary btn-sm">Check Updates</button>
             </div>
@@ -415,6 +436,14 @@
               <div class="field-help"><a href="/privacy" style="color:var(--text);">Privacy Policy</a> · Permanently delete your account &amp; data.</div>
             </div>
             <button id="delete-account-open-btn" type="button" class="btn btn-danger btn-sm">Delete Account</button>
+          </div>
+        </div>
+
+        <!-- Tab: Starred / Saved Messages -->
+        <div id="tab-saved" class="tab-pane">
+          <div class="file-hint">Messages you starred (★ Save) are stored encrypted for quick reference anytime.</div>
+          <div id="saved-list" class="mem-list" style="max-height:420px;">
+            <div class="empty-history">No saved messages yet. Tap ★ Save on any reply!</div>
           </div>
         </div>
 
@@ -559,6 +588,15 @@
           </div>
 
           <div class="db-card">
+            <div class="section-label">Announcement Banner (All Users)</div>
+            <input id="admin-announce-input" type="text" class="input-text" placeholder="e.g. New update live! Tap Update to enjoy faster voice." maxlength="300" />
+            <div class="model-row">
+              <button id="admin-announce-save-btn" type="button" class="btn btn-primary btn-sm">Publish</button>
+              <button id="admin-announce-clear-btn" type="button" class="btn btn-secondary btn-sm">Clear</button>
+            </div>
+          </div>
+
+          <div class="db-card">
             <div class="section-label">Create User Directly</div>
             <div class="prefs-grid">
               <input id="admin-new-user" type="text" class="input-text" placeholder="username" autocomplete="off" />
@@ -623,7 +661,8 @@
           <input id="pin-confirm-input" type="password" inputmode="numeric" class="input-text pin-input" placeholder="Re-enter PIN" autocomplete="off" />
         </div>
         <div id="pin-error" class="settings-feedback err hidden"></div>
-        <div class="pane-foot" style="gap:8px;">
+        <div class="pane-foot" style="gap:8px;flex-wrap:wrap;">
+          <button id="pin-biometric-btn" type="button" class="btn btn-secondary btn-sm hidden">Fingerprint</button>
           <button type="button" class="btn btn-secondary btn-sm" data-close="pin-modal">Cancel</button>
           <button id="pin-submit-btn" type="submit" class="btn btn-primary btn-sm">Confirm</button>
         </div>
@@ -666,6 +705,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=30"></script>
+  <script src="/static/app.js?v=31"></script>
 </body>
 </html>

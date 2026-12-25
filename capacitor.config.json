@@ -1,0 +1,13 @@
+{
+  "appId": "com.karankumar.neuronai",
+  "appName": "NEURON AI",
+  "webDir": "static",
+  "server": {
+    "url": "https://neuron-ai-5c2w.onrender.com",
+    "cleartext": false
+  },
+  "android": {
+    "backgroundColor": "#0a0a0a",
+    "allowMixedContent": false
+  }
+}

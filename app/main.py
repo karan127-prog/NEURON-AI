@@ -36,16 +36,22 @@ from app.config import DATA_DIR, STATIC_DIR, UPLOADS_DIR, get_public_status, get
 from app.db import (
     db_add_memory,
     db_add_reminder,
+    db_add_saved_message,
     db_create_backup_file,
+    db_create_shared_chat,
     db_delete_chat,
     db_delete_file,
     db_delete_generated,
     db_delete_reminder,
+    db_delete_saved_message,
+    db_get_announcement,
+    db_get_biometric_cred,
     db_get_creator,
     db_get_file,
     db_get_generated,
     db_get_chat,
     db_get_memories,
+    db_get_shared_chat,
     db_get_usage_today,
     db_get_user_daily_limit,
     db_get_user_gemini_key,
@@ -56,8 +62,11 @@ from app.db import (
     db_list_files,
     db_list_generated,
     db_list_reminders,
+    db_list_saved_messages,
     db_record_usage,
     db_replace_memories,
+    db_set_announcement,
+    db_set_biometric_cred,
     db_set_chat_locked,
     db_set_creator,
     db_set_signup_open,
@@ -413,7 +422,25 @@ class ChatUpsertRequest(BaseModel):
     title: str = "New Chat"
     customTitle: bool = False
     pinned: Optional[bool] = None
+    folder: Optional[str] = None
     messages: List[Dict[str, Any]] = Field(default_factory=list)
+
+
+class SavedMessageRequest(BaseModel):
+    content: str = Field(..., min_length=1, max_length=8000)
+    note: str = ""
+
+
+class AnnouncementRequest(BaseModel):
+    text: str = Field("", max_length=300)
+
+
+class BiometricCredRequest(BaseModel):
+    cred_id: str = Field(..., max_length=512)
+
+
+class BiometricUnlockRequest(BaseModel):
+    cred_id: str = Field(..., min_length=4, max_length=512)
 
 
 class ChatLockPinRequest(BaseModel):
@@ -494,8 +521,8 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-APP_VERSION = "2.2.6"
-APP_UPDATE_NOTES = "Instant cache-first app launch (<30ms) to remove the blank screen & top loading bar on mobile."
+APP_VERSION = "2.3.0"
+APP_UPDATE_NOTES = "Chat Folders, Starred Messages, Share Links, Slash Commands (/), Fingerprint Lock, Admin Announcements, MP3 Download, Groq Auto-Fallback & fixed Mobile Settings UI!"
 
 
 @app.get("/api/health")
@@ -711,7 +738,122 @@ def api_list_chats(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, An
     return {
         "chats": db_list_chats(user["username"], include_locked_content=False),
         "pin_set": has_chat_lock_pin(user["username"]),
+        "biometric_set": bool(db_get_biometric_cred(user["username"])),
     }
+
+
+@app.post("/api/chat-lock/biometric")
+def api_set_biometric_cred(
+    payload: BiometricCredRequest,
+    user: Dict[str, Any] = Depends(require_user),
+) -> Dict[str, Any]:
+    if not has_chat_lock_pin(user["username"]):
+        raise HTTPException(status_code=400, detail="Set a Chat Lock PIN first.")
+    db_set_biometric_cred(user["username"], payload.cred_id)
+    log_event(user["username"], "biometric_lock_set", "enabled fingerprint/device unlock")
+    return {"ok": True, "biometric_set": bool(payload.cred_id)}
+
+
+@app.post("/api/chats/{chat_id}/unlock-biometric")
+def api_unlock_chat_biometric(
+    chat_id: str,
+    payload: BiometricUnlockRequest,
+    user: Dict[str, Any] = Depends(require_user),
+) -> Dict[str, Any]:
+    saved_cred = db_get_biometric_cred(user["username"])
+    if not saved_cred or payload.cred_id != saved_cred:
+        raise HTTPException(status_code=403, detail="Biometric credential not recognized.")
+    chat = db_get_chat(user["username"], chat_id)
+    if not chat:
+        raise HTTPException(status_code=404, detail="Chat not found.")
+    tok = _issue_unlock_token(user["username"], chat_id)
+    log_event(user["username"], "unlock_chat_biometric", chat_id[:16])
+    return {"chat": chat, "unlock_token": tok}
+
+
+@app.get("/api/saved")
+def api_list_saved(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    return {"items": db_list_saved_messages(user["username"])}
+
+
+@app.post("/api/saved")
+def api_add_saved(payload: SavedMessageRequest, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    item = db_add_saved_message(user["username"], payload.content, payload.note)
+    return {"item": item}
+
+
+@app.delete("/api/saved/{saved_id}")
+def api_delete_saved(saved_id: int, user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    if not db_delete_saved_message(user["username"], saved_id):
+        raise HTTPException(status_code=404, detail="Saved message not found.")
+    return {"deleted": saved_id}
+
+
+@app.post("/api/chats/{chat_id}/share")
+def api_share_chat(
+    chat_id: str,
+    request: Request,
+    user: Dict[str, Any] = Depends(require_user),
+) -> Dict[str, Any]:
+    chat = db_get_chat(user["username"], chat_id)
+    if not chat:
+        raise HTTPException(status_code=404, detail="Chat not found.")
+    if chat.get("locked"):
+        tok = request.headers.get("X-Chat-Unlock-Token")
+        if not _verify_unlock_token(tok, user["username"], chat_id):
+            raise HTTPException(status_code=403, detail="Unlock this private chat first before sharing.")
+    share_token = secrets.token_urlsafe(12)
+    db_create_shared_chat(user["username"], share_token, chat.get("title") or "Shared Chat", chat.get("messages") or [])
+    log_event(user["username"], "share_chat", share_token)
+    return {"token": share_token, "url": f"/share/{share_token}"}
+
+
+@app.get("/share/{token}")
+def serve_shared_chat(token: str) -> Response:
+    from fastapi.responses import HTMLResponse
+    import html as _html
+    data = db_get_shared_chat(token)
+    if not data:
+        return HTMLResponse(
+            "<html><body style='background:#0a0a0a;color:#e5e5e5;font-family:system-ui;padding:40px;text-align:center;'><h2>Shared chat not found</h2><a href='/' style='color:#fff;'>Open NEURON AI</a></body></html>",
+            status_code=404,
+        )
+    rows_html = []
+    for m in data.get("messages") or []:
+        is_user = m.get("role") == "user"
+        who = "You" if is_user else "NEURON AI"
+        bg = "#262626" if is_user else "#141414"
+        content = _html.escape(str(m.get("content") or "")).replace("\n", "<br>")
+        rows_html.append(
+            f"<div style='background:{bg};border:1px solid rgba(255,255,255,0.08);border-radius:14px;padding:14px 16px;margin-bottom:12px;'>"
+            f"<div style='font-size:11px;color:#9a9a9a;margin-bottom:6px;font-weight:700;text-transform:uppercase;letter-spacing:0.08em;'>{who}</div>"
+            f"<div style='font-size:14px;line-height:1.6;white-space:pre-wrap;word-wrap:break-word;'>{content}</div></div>"
+        )
+    title_esc = _html.escape(str(data.get("title") or "Shared Chat"))
+    page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
+    <title>{title_esc} — NEURON AI</title><meta name="theme-color" content="#0a0a0a"></head>
+    <body style="margin:0;padding:24px 14px 50px;background:#0a0a0a;color:#e5e5e5;font-family:system-ui,-apple-system,sans-serif;">
+    <main style="max-width:740px;margin:0 auto;">
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:20px;padding-bottom:14px;border-bottom:1px solid rgba(255,255,255,0.1);">
+      <div><h1 style="margin:0;font-size:1.3rem;color:#f5f5f5;">{title_esc}</h1><div style="font-size:12px;color:#9a9a9a;margin-top:4px;">Read-only chat shared via NEURON AI</div></div>
+      <a href="/" style="background:#e5e5e5;color:#0a0a0a;padding:8px 14px;border-radius:999px;font-size:12px;font-weight:700;text-decoration:none;">Open NEURON AI</a>
+    </div>{''.join(rows_html)}</main></body></html>"""
+    return HTMLResponse(page)
+
+
+@app.get("/api/announcement")
+def api_get_announcement() -> Dict[str, Any]:
+    return db_get_announcement()
+
+
+@app.post("/api/admin/announcement")
+def api_set_announcement(
+    payload: AnnouncementRequest,
+    admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    saved = db_set_announcement(payload.text)
+    log_event(admin["username"], "set_announcement", payload.text[:80])
+    return saved
 
 
 @app.post("/api/chats/{chat_id}/lock")
@@ -778,6 +920,7 @@ def api_upsert_chat(
             messages=payload.messages,
             custom_title=payload.customTitle,
             pinned=payload.pinned,
+            folder=payload.folder,
             unlock_verified=unlock_verified,
         )
         return {"chat": saved}
