@@ -491,8 +491,8 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-APP_VERSION = "2.2.0"
-APP_UPDATE_NOTES = "Added Privacy Policy page, Delete Account, PostgreSQL support & personal Gemini API key (BYOK)."
+APP_VERSION = "2.2.1"
+APP_UPDATE_NOTES = "Fixed Gemini rate-limit loop: smart 3.x flash-lite ranking, dead 404 skipping & per-key cooldowns."
 
 
 @app.get("/api/health")

@@ -16,12 +16,15 @@ from app.parsers import load_image_for_llm
 
 _GEMINI_MODELS_CACHE: Dict[str, Any] = {"key_hash": "", "ts": 0.0, "models": []}
 _GEMINI_CLIENT_CACHE: Dict[str, Any] = {"key_hash": "", "client": None}
-_MODEL_COOLDOWN: Dict[str, float] = {}  # model_id -> epoch until cooled down
+_MODEL_COOLDOWN: Dict[str, float] = {}  # (key_hash:model_id) -> epoch until cooled down
+_DEAD_MODELS: set[str] = set()           # models returning 404 / deprecated for this server
 _MODEL_TTFT_MS: Dict[str, float] = {}   # model_id -> last measured first-token latency
 _NO_THINKING_CFG_MODELS: set[str] = set()
 _NO_SEARCH_MODELS: set[str] = set()
 _CACHE_TTL_SECONDS = 600
-_COOLDOWN_SECONDS = 300
+_COOLDOWN_SECONDS = 35
+_RATE_LIMIT_COOLDOWN_SECONDS = 25
+_DEAD_MODEL_COOLDOWN_SECONDS = 6 * 3600
 
 SYSTEM_PROMPT = """You are NEURON AI, a smart, accurate, and genuinely caring personal AI assistant created and designed by Karan Kumar.
 
@@ -110,48 +113,64 @@ def _get_gemini_client(api_key: str) -> genai.Client:
     return client
 
 
-def _mark_model_cooldown(model_name: str, seconds: int = _COOLDOWN_SECONDS) -> None:
-    _MODEL_COOLDOWN[model_name] = time.time() + seconds
+def _cooldown_key(model_name: str, key_hash: str = "") -> str:
+    return f"{key_hash}:{model_name}" if key_hash else model_name
 
 
-def _is_model_cooled_down(model_name: str) -> bool:
-    return _MODEL_COOLDOWN.get(model_name, 0.0) > time.time()
+def _mark_model_cooldown(model_name: str, seconds: int = _COOLDOWN_SECONDS, key_hash: str = "") -> None:
+    _MODEL_COOLDOWN[_cooldown_key(model_name, key_hash)] = time.time() + seconds
+
+
+def _is_model_cooled_down(model_name: str, key_hash: str = "") -> bool:
+    if _cooldown_key(model_name, key_hash) in _DEAD_MODELS:
+        return True
+    return _MODEL_COOLDOWN.get(_cooldown_key(model_name, key_hash), 0.0) > time.time()
+
+
+def _parse_retry_delay(msg: str, default_seconds: int = _RATE_LIMIT_COOLDOWN_SECONDS) -> int:
+    m = re.search(r"retryDelay[\"']?\s*[:=]\s*[\"']?(\d+(?:\.\d+)?)s", msg, flags=re.IGNORECASE)
+    if m:
+        return max(10, min(90, int(float(m.group(1))) + 2))
+    m2 = re.search(r"retry in\s+(\d+(?:\.\d+)?)s", msg, flags=re.IGNORECASE)
+    if m2:
+        return max(10, min(90, int(float(m2.group(1))) + 2))
+    return default_seconds
 
 
 def _rank_gemini_models(model_ids: List[str], speed_mode: str = "fast") -> List[str]:
     if not model_ids:
-        return ["gemini-2.0-flash"]
+        return ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 
     def rank(name: str) -> Tuple[int, float, str]:
         low = name.lower()
         penalty = 0
         if "preview" in low or "exp" in low:
-            penalty += 1
-        if speed_mode == "fast":
-            # In fast mode, prefer low-latency flash-lite & gemini-2.5-flash (supports thinking_budget=0)
-            # ahead of congested newest gemini-3.x flash endpoints on the free tier
-            if "flash-lite" in low or ("flash" in low and "lite" in low):
-                tier = 0
-            elif "gemini-2.5-flash" in low or "gemini-2.0-flash" in low:
-                tier = 1
-            elif "flash" in low and "omni" not in low:
-                tier = 2
-            elif "pro" in low:
-                tier = 4
-            else:
-                tier = 5
-        else:
-            if "pro" in low:
-                tier = 0
-            elif "flash" in low and "lite" not in low:
-                tier = 1
-            elif "flash" in low and "lite" in low:
-                tier = 2
-            else:
-                tier = 4
-
+            penalty += 2
+        if any(tok in low for tok in ("argon", "carbon", "omni")):
+            penalty += 6
         m = re.search(r"gemini-(\d+(?:\.\d+)?)", low)
         ver = float(m.group(1)) if m else 0.0
+
+        if speed_mode == "fast":
+            # Prefer live, low-latency 3.x flash-lite models FIRST (2.x is deprecated 404 for new keys)
+            if "flash-lite" in low or ("flash" in low and "lite" in low):
+                tier = 0 if ver >= 3.0 else 3
+            elif "flash" in low:
+                tier = 1 if ver >= 3.0 else 4
+            elif "pro" in low:
+                tier = 5 if ver >= 3.0 else 6
+            else:
+                tier = 7
+        else:
+            if "pro" in low:
+                tier = 0 if ver >= 3.0 else 4
+            elif "flash" in low and "lite" not in low:
+                tier = 1 if ver >= 3.0 else 3
+            elif "flash" in low and "lite" in low:
+                tier = 2 if ver >= 3.0 else 4
+            else:
+                tier = 6
+
         return (tier + penalty, -ver, low)
 
     return sorted(set(model_ids), key=rank)
@@ -190,35 +209,37 @@ def _get_cached_gemini_models(api_key: str, force_refresh: bool = False) -> List
 
 def _build_gemini_candidates(api_key: str, requested_model: str | None, speed_mode: str) -> List[str]:
     requested = (requested_model or "auto").strip()
+    kh = _key_hash(api_key)
     try:
         available = _get_cached_gemini_models(api_key)
     except Exception:
         available = []
 
-    ranked = _rank_gemini_models([m for m in available if "gemini" in m.lower()], speed_mode=speed_mode) if available else []
-    # In fast mode, prefer models proven fast; penalize models > 5s or cooled down
+    raw_gemini = [m for m in available if "gemini" in m.lower() and _cooldown_key(m, kh) not in _DEAD_MODELS]
+    ranked = _rank_gemini_models(raw_gemini, speed_mode=speed_mode) if raw_gemini else ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+
+    # Always prefer healthy models first; if all are briefly cooled down, still try best ranked models (flash-lite!) first
+    healthy = [m for m in ranked if not _is_model_cooled_down(m, kh)]
+    cooling = [m for m in ranked if _is_model_cooled_down(m, kh)]
     if speed_mode == "fast":
-        def fast_sort(m: str) -> Tuple[int, int, float, int]:
-            cooling_flag = 1 if _is_model_cooled_down(m) else 0
+        def fast_sort(m: str) -> Tuple[int, float, int]:
             measured = _MODEL_TTFT_MS.get(m)
-            slow_flag = 1 if (measured is not None and measured > 5000) else 0
+            slow_flag = 1 if (measured is not None and measured > 6000) else 0
             score_ms = measured if measured is not None else 999999.0
-            return (cooling_flag, slow_flag, 0.0 if measured is None else score_ms, ranked.index(m))
-        ordered = sorted(ranked, key=fast_sort)
+            return (slow_flag, 0.0 if measured is None else score_ms, ranked.index(m))
+        ordered = sorted(healthy, key=fast_sort) + cooling
     else:
-        healthy = [m for m in ranked if not _is_model_cooled_down(m)]
-        cooling = [m for m in ranked if _is_model_cooled_down(m)]
         ordered = healthy + cooling
 
     candidates: List[str] = []
     if requested and requested != "auto":
         candidates.append(requested)
     for m in ordered:
-        if m not in candidates:
+        if m not in candidates and _cooldown_key(m, kh) not in _DEAD_MODELS:
             candidates.append(m)
     if not candidates:
-        candidates = ["gemini-2.0-flash"]
-    return candidates[:5]
+        candidates = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+    return candidates[:6]
 
 
 def _build_gemini_config(
@@ -290,7 +311,7 @@ def list_models(provider: str) -> Dict[str, Any]:
             raise ProviderError("No Gemini API key configured yet. Add GEMINI_API_KEY in .env or Settings.")
         try:
             ranked = _get_cached_gemini_models(api_key, force_refresh=True)
-            recommended = ranked[0] if ranked else "gemini-2.0-flash"
+            recommended = ranked[0] if ranked else "gemini-3.5-flash-lite"
             return {"provider": "gemini", "models": ranked, "recommended": recommended}
         except Exception as e:
             raise ProviderError(f"Could not list Gemini models: {e}") from e
@@ -504,12 +525,15 @@ def _stream_gemini(
         )
 
     client = _get_gemini_client(api_key)
+    kh = _key_hash(api_key)
     candidates = _build_gemini_candidates(api_key, requested_model or s["GEMINI_MODEL"], speed_mode)
     contents = _prepare_gemini_contents(user_prompt, history, attached_files)
 
     last_error: Exception | None = None
     last_model = candidates[0]
     attempted: List[str] = []
+    saw_429 = False
+    saw_503 = False
 
     for idx, target_model in enumerate(candidates):
         last_model = target_model
@@ -582,9 +606,18 @@ def _stream_gemini(
                     use_search = False
                     continue
                 if "401" in msg or "403" in msg or "API_KEY_INVALID" in up:
-                    raise ProviderError("Gemini rejected the API key. Double-check GEMINI_API_KEY in .env or Settings.") from e
+                    raise ProviderError("Gemini rejected the API key. Double-check GEMINI_API_KEY in Settings.") from e
+                if "404" in msg or "NOT_FOUND" in up or "NO LONGER AVAILABLE" in up:
+                    _DEAD_MODELS.add(_cooldown_key(target_model, kh))
+                    _mark_model_cooldown(target_model, _DEAD_MODEL_COOLDOWN_SECONDS, kh)
+                    break
+                if "429" in msg or "RESOURCE_EXHAUSTED" in up:
+                    saw_429 = True
+                    _mark_model_cooldown(target_model, _parse_retry_delay(msg), kh)
+                    break
                 if _is_retryable_gemini_error(msg):
-                    _mark_model_cooldown(target_model)
+                    saw_503 = True
+                    _mark_model_cooldown(target_model, _COOLDOWN_SECONDS, kh)
                     break
                 raise ProviderError(f"Gemini error ({target_model}): {msg}") from e
 
@@ -592,10 +625,12 @@ def _stream_gemini(
             continue
 
     msg = str(last_error) if last_error else "Unknown error"
-    if "429" in msg or "RESOURCE_EXHAUSTED" in msg.upper():
-        raise ProviderError(f"Gemini free-tier rate limit reached across {', '.join(attempted)}. Wait a moment and retry.") from last_error
-    if "503" in msg or "UNAVAILABLE" in msg.upper():
-        raise ProviderError(f"Gemini models are temporarily busy ({', '.join(attempted)}). Wait a few seconds and send again.") from last_error
+    if saw_429:
+        raise ProviderError(
+            "Gemini free-tier quota limit reached right now. Wait ~20–30 seconds and retry — or add your own free Gemini API key in Settings → Preferences."
+        ) from last_error
+    if saw_503 or "503" in msg or "UNAVAILABLE" in msg.upper():
+        raise ProviderError(f"Gemini servers are temporarily busy right now ({', '.join(attempted[:3])}). Tap Regenerate in a few seconds.") from last_error
     raise ProviderError(f"Gemini error ({last_model}): {msg}") from last_error
 
 
