@@ -62,9 +62,24 @@ def _row_to_public_user(row: Any) -> Dict[str, Any]:
         "daily_limit": int(row["daily_limit"]) if "daily_limit" in row.keys() and row["daily_limit"] is not None else 0,
         "usage_today": db_get_usage_today(uname),
         "onboarded": bool(row["onboarded"]) if "onboarded" in row.keys() and row["onboarded"] is not None else False,
+        "accepted_version": str(row["accepted_version"] or "") if "accepted_version" in row.keys() else "",
         "created_at": int(row["created_at"]),
         "last_login_at": int(row["last_login_at"]),
     }
+
+
+def set_user_accepted_version(username: str, version: str) -> Dict[str, Any]:
+    clean_ver = (version or "").strip()[:32]
+    conn = get_conn()
+    try:
+        conn.execute("UPDATE users SET accepted_version=? WHERE username=?", (clean_ver, username))
+        conn.commit()
+        row = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+        if not row:
+            raise ValueError("Account not found.")
+    finally:
+        conn.close()
+    return _row_to_public_user(row)
 
 
 def update_user_profile(username: str, display_name: str) -> Dict[str, Any]:

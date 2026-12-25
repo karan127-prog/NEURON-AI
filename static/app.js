@@ -2124,16 +2124,32 @@
     setTimeout(() => els.onboardNameInput?.focus(), 60);
   }
 
+  function versionGte(verA, verB) {
+    const a = String(verA || "0.0.0").split(".").map((n) => parseInt(n, 10) || 0);
+    const b = String(verB || "0.0.0").split(".").map((n) => parseInt(n, 10) || 0);
+    for (let i = 0; i < 3; i++) {
+      if ((a[i] || 0) > (b[i] || 0)) return true;
+      if ((a[i] || 0) < (b[i] || 0)) return false;
+    }
+    return true;
+  }
+
   function applyUserRoleUI() {
     const u = state.user;
     if (!u) return;
     const isAdmin = u.role === "admin";
+    const userVer = u.accepted_version || localStorage.getItem(APP_VERSION_KEY) || "0.0.0";
     els.userDisplayName.textContent = u.display_name || u.username;
     els.userRoleBadge.textContent = isAdmin ? "👑 Admin" : "👤 User";
     els.userAvatar.textContent = (u.display_name || u.username || "U").charAt(0).toUpperCase();
     document.querySelectorAll(".admin-only").forEach((el) => {
       el.classList.toggle("hidden", !isAdmin);
     });
+    // Per-account update gate: don't expose v3.0+ features (Personal Space) until user explicitly accepts update!
+    const psBtn = document.getElementById("open-personal-space-btn");
+    if (psBtn) {
+      psBtn.classList.toggle("hidden", !versionGte(userVer, "3.0.0"));
+    }
   }
 
   function updateGuestQuotaUI() {
@@ -3118,7 +3134,16 @@
     els.updateApplyBtn.disabled = true;
     els.updateApplyBtn.textContent = "Updating…";
     try {
-      if (latestServerVersion) localStorage.setItem(APP_VERSION_KEY, latestServerVersion);
+      if (state.user) {
+        const ar = await fetch("/api/user/accept-update", { method: "POST" });
+        if (ar.ok) {
+          const ad = await ar.json();
+          if (ad.user) state.user = ad.user;
+          if (ad.version) localStorage.setItem(APP_VERSION_KEY, ad.version);
+        }
+      } else if (latestServerVersion) {
+        localStorage.setItem(APP_VERSION_KEY, latestServerVersion);
+      }
       sessionStorage.removeItem("neuron_dismissed_ver");
       if ("caches" in window) {
         const keys = await caches.keys();
@@ -3126,6 +3151,7 @@
       }
       if (pendingSwWorker) {
         pendingSwWorker.postMessage({ type: "SKIP_WAITING" });
+        pendingSwWorker.postMessage({ type: "CLEAR_OLD_CACHES" });
         await new Promise((resolve) => setTimeout(resolve, 350));
       }
     } catch {}
@@ -3169,24 +3195,29 @@
       latestChangelog = Array.isArray(data.changelog) ? data.changelog : (notes ? [notes] : []);
       if (!serverVer) return;
       latestServerVersion = serverVer;
-      const localVer = localStorage.getItem(APP_VERSION_KEY);
+      // Source of truth for logged-in accounts is DB accepted_version (never auto-jumps on reload/new device!)
+      const localVer = (state.user && state.user.accepted_version)
+        ? state.user.accepted_version
+        : localStorage.getItem(APP_VERSION_KEY);
       const seenVer = localStorage.getItem(SEEN_WHATS_NEW_KEY);
 
       if (els.appVersionLabel) els.appVersionLabel.textContent = `NEURON AI v${localVer || serverVer}`;
 
       if (!localVer) {
-        localStorage.setItem(APP_VERSION_KEY, serverVer);
-        localStorage.setItem(SEEN_WHATS_NEW_KEY, serverVer);
+        if (!state.user) {
+          localStorage.setItem(APP_VERSION_KEY, serverVer);
+          localStorage.setItem(SEEN_WHATS_NEW_KEY, serverVer);
+        }
         if (els.appUpdateStatus) els.appUpdateStatus.textContent = "You're on the latest version.";
         return;
       }
       if (localVer !== serverVer) {
-        // Stay on pinned old version until the user EXPLICITLY clicks Update!
-        // Do NOT show What's New yet — show it right AFTER the user installs the update.
+        // Stay pinned on old accepted_version until the user EXPLICITLY clicks Update!
         if (els.appUpdateStatus) els.appUpdateStatus.textContent = `Update v${serverVer} available (staying on v${localVer}).`;
         showUpdateBanner(serverVer, notes);
       } else {
-        // User IS on the latest version: show What's New once right after updating!
+        // User explicitly accepted the latest version: sync localStorage & show What's New once!
+        localStorage.setItem(APP_VERSION_KEY, serverVer);
         if (state.user && seenVer !== serverVer) {
           openWhatsNewModal(serverVer, latestChangelog);
         }

@@ -31,6 +31,7 @@ from app.auth import (
     require_admin,
     require_user,
     set_chat_lock_pin,
+    set_user_accepted_version,
     update_user_profile,
     verify_chat_lock_pin,
 )
@@ -611,11 +612,12 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.1.1"
-APP_UPDATE_NOTES = "Personal Space now focuses purely on your own custom characters!"
+APP_VERSION = "3.1.2"
+APP_UPDATE_NOTES = "True per-account update lock — updates never apply until you tap Update!"
 APP_CHANGELOG = [
-    "Removed ready-made preset characters — create your own custom companions anytime.",
-    "Existing chats (if any) stay safe.",
+    "Stored each user's accepted version in the database (SQLite + PostgreSQL) so updates wait until YOU tap Update.",
+    "Service Worker no longer deletes your cached app version when closing and reopening the browser/app.",
+    "New features remain hidden for accounts that haven't clicked Update yet.",
 ]
 
 
@@ -653,6 +655,9 @@ def api_auth_me(request: Request, response: Response) -> Dict[str, Any]:
     token = request.cookies.get(SESSION_COOKIE_NAME)
     user = get_session_user(token)
     guest_used = 0
+    if user and not user.get("accepted_version"):
+        # First-time pin of existing legacy accounts to current version; future updates require explicit Update click
+        user = set_user_accepted_version(user["username"], APP_VERSION)
     if not user:
         raw_gid = (request.cookies.get(GUEST_COOKIE_NAME) or "").strip()
         if not raw_gid:
@@ -667,8 +672,16 @@ def api_auth_me(request: Request, response: Response) -> Dict[str, Any]:
         "guest_limit": GUEST_MSG_LIMIT,
         "guest_used": guest_used,
         "guest_remaining": max(0, GUEST_MSG_LIMIT - guest_used),
+        "latest_version": APP_VERSION,
         "user": user,
     }
+
+
+@app.post("/api/user/accept-update")
+def api_user_accept_update(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    updated = set_user_accepted_version(user["username"], APP_VERSION)
+    log_event(user["username"], "accept_update", f"version={APP_VERSION}")
+    return {"ok": True, "version": APP_VERSION, "user": updated}
 
 
 def _external_base_url(request: Request) -> str:
