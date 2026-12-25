@@ -409,8 +409,14 @@ def _build_system_prompt(
             "Use the proper native script for prose. Keep code blocks, URLs, filenames, and inline citations exact."
         )
     from app.safety import GLOBAL_SAFETY_SYSTEM_RULE
+    code_output_rule = (
+        "CODE OUTPUT RULE: Whenever you provide code in any programming language other than HTML/CSS/SVG "
+        "(such as Python, C, C++, Java, JavaScript, TypeScript, SQL, Bash, Go, Rust, PHP, etc.), "
+        "always include a concise `Output:` (or `Example Output:`) fenced code block right below the code "
+        "showing the realistic expected output (and brief sample input if the program reads user input)."
+    )
     vibe_rule = PERSONALITIES.get((personality or "friendly").strip().lower(), PERSONALITIES["friendly"])
-    parts = [SYSTEM_PROMPT, GLOBAL_SAFETY_SYSTEM_RULE, lang_rule, vibe_rule]
+    parts = [SYSTEM_PROMPT, GLOBAL_SAFETY_SYSTEM_RULE, code_output_rule, lang_rule, vibe_rule]
     mode_rule = CUSTOM_MODES.get((custom_mode or "general").strip().lower(), "")
     if mode_rule:
         parts.append(mode_rule)

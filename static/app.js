@@ -311,10 +311,11 @@
       const l = (lang || "").trim().toLowerCase();
       const label = lang ? `data-lang="${escapeHtml(lang)}"` : "";
       const isWebPreview =
-        ["html", "htm", "svg", "css", "md", "markdown"].includes(l) ||
-        /^\s*(<!doctype\s+html|<html[\s>]|<svg[\s>])/i.test(cleanCode);
-      const btnLabel = isWebPreview ? "▶ Preview" : "▶ Run";
-      const previewBtn = `<button class="preview-code-btn" type="button" title="${isWebPreview ? "Run live preview" : "Run or preview code"}">${btnLabel}</button>`;
+        ["html", "htm", "css"].includes(l) ||
+        /^\s*(<!doctype\s+html|<html[\s>])/i.test(cleanCode);
+      const previewBtn = isWebPreview
+        ? `<button class="preview-code-btn" type="button" title="Live Preview">▶ Preview</button>`
+        : "";
       codeBlocks.push(
         `<pre><div class="code-actions">${previewBtn}<button class="copy-code-btn" type="button">Copy</button></div><code ${label}>${safeCode}</code></pre>`
       );

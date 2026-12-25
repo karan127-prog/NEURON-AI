@@ -672,13 +672,11 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.4.1"
-APP_UPDATE_NOTES = "Instant in-browser Python (Pyodide) & JavaScript runner — zero 403/502 errors!"
+APP_VERSION = "3.4.2"
+APP_UPDATE_NOTES = "Clean Preview button for HTML/CSS only + automatic Output block after every program!"
 APP_CHANGELOG = [
-    "Python now executes directly inside your browser via Pyodide WebAssembly (real Python 3, supports input()/stdin, zero server blocks!).",
-    "JavaScript now executes instantaneously inside a sandboxed browser iframe (captures console.log & errors).",
-    "Multi-provider fallback (Judge0 CE → Wandbox) for C/C++/Java/Go/Rust/SQL/etc., plus cleaner Gemini timeout messages.",
-    "Hid Desktop/Mobile toggle when in code-runner Output mode.",
+    "Preview button now appears exclusively on HTML and CSS code blocks.",
+    "For all other languages (Python, C, C++, Java, JS, SQL, etc.), NEURON AI automatically shows the Output right below the code.",
 ]
 
 
