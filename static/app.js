@@ -1393,6 +1393,27 @@
     `;
   }
 
+  function updateStreamingBubble(idx, msg) {
+    const row = els.messagesList.querySelector(`.msg-row[data-msg-idx="${idx}"]`);
+    if (!row) {
+      renderMessages();
+      return;
+    }
+    const textEl = row.querySelector(".bubble-text");
+    if (!textEl) {
+      renderMessages();
+      return;
+    }
+    textEl.innerHTML =
+      !msg.content && !msg.generatedFile
+        ? '<div class="typing-dots"><span></span><span></span><span></span></div>'
+        : renderMarkdown(msg.content);
+    const distFromBottom = els.chatScroll.scrollHeight - els.chatScroll.scrollTop - els.chatScroll.clientHeight;
+    if (distFromBottom < 180) {
+      els.chatScroll.scrollTop = els.chatScroll.scrollHeight;
+    }
+  }
+
   function renderMessages() {
     const hasMsgs = state.messages.length > 0;
     els.welcomeView.classList.toggle("hidden", hasMsgs);
@@ -1402,7 +1423,8 @@
 
     state.messages.forEach((msg, idx) => {
       const row = document.createElement("div");
-      row.className = `msg-row ${msg.role}${msg.isError ? " error" : ""}`;
+      row.className = `msg-row ${msg.role}${msg.isError ? " error" : ""}${msg.streaming ? " streaming" : ""}`;
+      row.dataset.msgIdx = String(idx);
 
       if (msg.role === "user") {
         const filesHtml =
@@ -1479,7 +1501,7 @@
 
         row.innerHTML = `
           <div class="avatar">N</div>
-          <div class="bubble" dir="auto">${bodyHtml}${genHtml}${metaHtml}${actionsHtml}</div>
+          <div class="bubble" dir="auto"><div class="bubble-text">${bodyHtml}</div>${genHtml}${metaHtml}${actionsHtml}</div>
         `;
         row.querySelectorAll(".copy-code-btn").forEach((btn) => {
           btn.addEventListener("click", async () => {
@@ -1645,6 +1667,8 @@
       }
 
       state.messages.push(assistantMsg);
+      const assistantIdx = state.messages.length - 1;
+      renderMessages();
       const wordQueue = [];
       let typewriterDone = false;
       let streamFinished = false;
@@ -1667,16 +1691,13 @@
             if (streamFinished) {
               typewriterDone = true;
               delete assistantMsg.streaming;
-              setBusyUI(false);
-              syncActiveChat();
-              renderMessages();
             }
             return;
           }
-          // Reveal 1 word at a time — paced to match spoken voice when autoSpeak is ON!
+          // Reveal 1 word at a time — update ONLY the active bubble so nothing flickers!
           const nextWord = wordQueue.shift();
           assistantMsg.content += nextWord;
-          renderMessages();
+          updateStreamingBubble(assistantIdx, assistantMsg);
           let delay = 22;
           if (state.autoSpeak) {
             delay = wordQueue.length > 40 ? 95 : 135;

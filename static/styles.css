@@ -544,6 +544,9 @@ html, body {
   align-items: flex-start;
   animation: msgSlideUp 0.18s ease-out;
 }
+.msg-row.streaming {
+  animation: none;
+}
 
 @keyframes msgSlideUp {
   from { opacity: 0; transform: translateY(6px); }

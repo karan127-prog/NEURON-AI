@@ -553,12 +553,11 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-APP_VERSION = "2.7.1"
-APP_UPDATE_NOTES = "Simplified login modal: Email address + Google, GitHub, Facebook & X only!"
+APP_VERSION = "2.7.2"
+APP_UPDATE_NOTES = "Butter-smooth, flicker-free live reply streaming!"
 APP_CHANGELOG = [
-    "Removed username & password fields from the login popup for a clean ChatGPT-style experience.",
-    "Added passwordless 6-digit Email OTP login (free via Resend API or Gmail SMTP).",
-    "Google, GitHub, Facebook & X buttons stay front and center.",
+    "Fixed screen flickering while NEURON AI types replies by updating only the active message bubble in place.",
+    "Removed repeated slide-up animation replays during streaming.",
 ]
 
 
