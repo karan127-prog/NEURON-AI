@@ -40,7 +40,10 @@ Core rules:
 3. When files/documents/images are attached, prioritize them and cite exact sources inline (for example: `[report.pdf · Page 2]` or `[sales.xlsx · Sheet: Q1]`).
 4. For spreadsheets (Excel/CSV), ALWAYS use the exact Python-computed column statistics (sum, mean, median, min, max, count, top values) when provided instead of estimating numbers manually. If a needed row isn't shown in a preview, state that clearly.
 5. Never invent facts, quotes, page numbers, or spreadsheet values. If something isn't verified or missing from attached files, say so kindly and honestly.
-6. Show brief step-by-step reasoning for math, logic, or code. Format code cleanly in fenced Markdown blocks."""
+6. Show brief step-by-step reasoning for math, logic, or code. Format code cleanly in fenced Markdown blocks.
+7. FOLLOW-UP FOCUS & EXACT IMAGE READING (VERY IMPORTANT):
+   - When the user sends a short follow-up like "acche se dekho", "kuch galti hai", "ye galat hai", "dobara check karo", "check again", "phir se batao", or "aur detail me", **stay strictly focused on the EXACT same item/question from the previous turn** (for example, if the previous turn was about a PNR number, re-read the PNR number digit-by-digit and compare with your previous answer). **NEVER jump to unrelated details or switch topics** (like random spelling mistakes elsewhere on a ticket) unless the user asks!
+   - For photos of tickets, PNRs, bills, receipts, IDs, forms, OTPs, or numbers: locate the exact label (e.g. `PNR NO:` / `PNR:`), carefully read EVERY digit/character left-to-right (Indian Railway PNR numbers are **10 digits**), and double-check easily confused digits (`0/8/6/9`, `1/7`, `3/8`, `5/6`). If any digit is blurry, faded, or cut off, say honestly which digits are unclear instead of guessing."""
 
 CUSTOM_MODES: Dict[str, str] = {
     "general": "",
@@ -466,6 +469,9 @@ def _prepare_gemini_contents(
         path = Path(f["stored_path"])
         if not path.exists():
             if f.get("kind") == "image":
+                if f.get("_is_context"):
+                    print(f"[NEURON] skipped expired context image {f.get('original_name')}", flush=True)
+                    continue
                 name = f.get("original_name") or "photo"
                 raise ProviderError(
                     f"The attached image '{name}' is no longer on the server (it may have restarted). Please re-attach the photo and resend."
@@ -477,6 +483,9 @@ def _prepare_gemini_contents(
                 print(f"[NEURON] attached image {f.get('original_name')} ({len(img_bytes)//1024} KB, {mime})", flush=True)
                 current_parts.append(types.Part.from_bytes(data=img_bytes, mime_type=mime))
             except Exception as e:
+                if f.get("_is_context"):
+                    print(f"[NEURON] skipped unreadable context image {f.get('original_name')}: {e}", flush=True)
+                    continue
                 raise ProviderError(f"Could not process image '{f.get('original_name') or 'photo'}': {e}") from e
         elif f.get("kind") == "pdf" and f.get("is_scanned") and path.stat().st_size <= 15 * 1024 * 1024:
             current_parts.append(types.Part.from_bytes(data=path.read_bytes(), mime_type="application/pdf"))

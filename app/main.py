@@ -232,6 +232,7 @@ class ChatRequest(BaseModel):
     custom_mode: str = "general"
     create_kind: Optional[str] = None
     file_ids: List[str] = Field(default_factory=list)
+    context_file_ids: List[str] = Field(default_factory=list)
     history: List[ChatMessage] = Field(default_factory=list)
 
 
@@ -1719,10 +1720,21 @@ def api_chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse
 
     attached_files: List[Dict[str, Any]] = []
     if not is_guest:
+        seen_fids: set[str] = set()
         for fid in payload.file_ids:
+            if fid in seen_fids:
+                continue
             entry = db_get_file(fid)
             if entry and _can_access_entry(entry, user):
+                seen_fids.add(fid)
                 attached_files.append(entry)
+        for fid in payload.context_file_ids[:3]:
+            if fid in seen_fids:
+                continue
+            entry = db_get_file(fid)
+            if entry and _can_access_entry(entry, user):
+                seen_fids.add(fid)
+                attached_files.append({**entry, "_is_context": True})
 
     # Smart Auto-Memory & Natural Reminders (signed-in users only)
     saved_mem_note = ""

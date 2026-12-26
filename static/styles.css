@@ -995,6 +995,20 @@ html, body {
   border: 1px solid var(--border-strong);
 }
 
+.chip.chip-context {
+  border-style: dashed;
+  color: var(--text-muted);
+  background: transparent;
+}
+
+.chip-ctx-tag {
+  font-size: 0.65rem;
+  opacity: 0.72;
+  padding: 1px 6px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+
 .chip button {
   background: none; border: none; color: var(--text-muted); cursor: pointer; padding: 0; font-size: 0.85rem;
 }

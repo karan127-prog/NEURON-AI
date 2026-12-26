@@ -30,7 +30,7 @@ SUPPORTED_EXTENSIONS = (
     IMAGE_EXTENSIONS | PDF_EXTENSIONS | DOCX_EXTENSIONS | SPREADSHEET_EXTENSIONS | TEXT_EXTENSIONS
 )
 
-MAX_IMAGE_EDGE = 1800
+MAX_IMAGE_EDGE = 2200
 MAX_SHEET_FULL_ROWS = 120
 MAX_SHEET_PREVIEW_ROWS = 30
 MAX_TEXT_CHARS_TOTAL = 60_000
@@ -360,7 +360,7 @@ def load_image_for_llm(path: Path) -> Tuple[bytes, str]:
         if path.suffix.lower() == ".png" and max_side <= 1200:
             out_img.save(buf, format="PNG", optimize=True)
             return buf.getvalue(), "image/png"
-        out_img.save(buf, format="JPEG", quality=86, optimize=True)
+        out_img.save(buf, format="JPEG", quality=92, optimize=True)
         return buf.getvalue(), "image/jpeg"
 
 

@@ -44,6 +44,7 @@
     status: null,
     files: [],
     selectedFileIds: new Set(),
+    dismissedChatFileIds: new Set(),
     chats: [],
     activeChatId: null,
     messages: [],
@@ -737,8 +738,12 @@
         closeMobileDrawer();
         state.activeChatId = chat.id;
         state.messages = [...(chat.messages || [])];
+        state.selectedFileIds.clear();
+        state.dismissedChatFileIds.clear();
         saveChats();
         renderChatHistory();
+        renderFiles();
+        renderAttachedChips();
         renderMessages();
         updateChatLockUI();
       });
@@ -794,8 +799,12 @@
     if (state.busy && state.abortCtrl) state.abortCtrl.abort();
     state.activeChatId = null;
     state.messages = [];
+    state.selectedFileIds.clear();
+    state.dismissedChatFileIds.clear();
     localStorage.removeItem(activeChatKey());
     renderChatHistory();
+    renderFiles();
+    renderAttachedChips();
     renderMessages();
     updateWelcomeGreeting();
     updateChatLockUI();
@@ -1322,11 +1331,47 @@
     }
   }
 
+  function getChatContextFiles() {
+    if (!state.files.length || !state.messages.length) return [];
+    const byId = new Map(state.files.map((f) => [f.id, f]));
+    const byName = new Map();
+    for (const f of state.files) {
+      if (f.original_name && !byName.has(f.original_name)) byName.set(f.original_name, f);
+    }
+    const found = [];
+    const seen = new Set();
+    for (let i = state.messages.length - 1; i >= 0 && found.length < 3; i--) {
+      const m = state.messages[i];
+      if (!m || m.role !== "user") continue;
+      const candidates = [];
+      if (Array.isArray(m.fileIds) && m.fileIds.length) {
+        for (const fid of m.fileIds) {
+          const f = byId.get(fid);
+          if (f) candidates.push(f);
+        }
+      } else if (Array.isArray(m.fileNames) && m.fileNames.length) {
+        for (const nm of m.fileNames) {
+          const f = byName.get(nm);
+          if (f) candidates.push(f);
+        }
+      }
+      for (const f of candidates) {
+        if (found.length >= 3) break;
+        if (seen.has(f.id) || state.selectedFileIds.has(f.id) || state.dismissedChatFileIds.has(f.id)) continue;
+        seen.add(f.id);
+        found.push(f);
+      }
+    }
+    return found;
+  }
+
   function renderAttachedChips() {
     const selected = state.files.filter((f) => state.selectedFileIds.has(f.id));
-    els.attachedCountPill.classList.toggle("hidden", selected.length === 0);
-    els.attachedCountPill.textContent = `${selected.length} file${selected.length === 1 ? "" : "s"} attached`;
-    if (!selected.length) {
+    const remembered = getChatContextFiles();
+    const totalCount = selected.length + remembered.length;
+    els.attachedCountPill.classList.toggle("hidden", totalCount === 0);
+    els.attachedCountPill.textContent = `${totalCount} file${totalCount === 1 ? "" : "s"} in chat`;
+    if (!totalCount) {
       els.attachedChips.classList.add("hidden");
       els.attachedChips.innerHTML = "";
       return;
@@ -1340,6 +1385,17 @@
       chip.querySelector("button").addEventListener("click", () => {
         state.selectedFileIds.delete(f.id);
         renderFiles();
+        renderAttachedChips();
+      });
+      els.attachedChips.appendChild(chip);
+    }
+    for (const f of remembered) {
+      const chip = document.createElement("span");
+      chip.className = "chip chip-context";
+      chip.title = "Remembered from earlier in this chat — click × to stop referencing it";
+      chip.innerHTML = `${fileIcon(f.kind)} ${escapeHtml(f.original_name)} <span class="chip-ctx-tag">in chat</span> <button type="button" title="Remove from chat context">×</button>`;
+      chip.querySelector("button").addEventListener("click", () => {
+        state.dismissedChatFileIds.add(f.id);
         renderAttachedChips();
       });
       els.attachedChips.appendChild(chip);
@@ -1663,6 +1719,7 @@
     if (!text) return;
 
     const selectedFiles = state.files.filter((f) => state.selectedFileIds.has(f.id));
+    const contextFiles = getChatContextFiles();
     const historyForApi = state.messages
       .filter((m) => !m.isError)
       .slice(-12)
@@ -1672,7 +1729,13 @@
       role: "user",
       content: text,
       fileNames: selectedFiles.map((f) => f.original_name),
+      fileIds: selectedFiles.map((f) => f.id),
     });
+    // Clear composer attachment state after sending — this chat now remembers the file automatically!
+    for (const f of selectedFiles) state.dismissedChatFileIds.delete(f.id);
+    state.selectedFileIds.clear();
+    renderFiles();
+    renderAttachedChips();
 
     const activeCreateKind = state.createKind;
     state.createKind = null;
@@ -1712,6 +1775,7 @@
           custom_mode: state.customMode,
           create_kind: activeCreateKind,
           file_ids: selectedFiles.map((f) => f.id),
+          context_file_ids: contextFiles.map((f) => f.id),
           history: historyForApi,
         }),
       });
