@@ -14,7 +14,7 @@ from docx.oxml.text.paragraph import CT_P
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 from openpyxl import load_workbook
-from PIL import Image, ImageOps
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
 from pypdf import PdfReader
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
@@ -30,7 +30,8 @@ SUPPORTED_EXTENSIONS = (
     IMAGE_EXTENSIONS | PDF_EXTENSIONS | DOCX_EXTENSIONS | SPREADSHEET_EXTENSIONS | TEXT_EXTENSIONS
 )
 
-MAX_IMAGE_EDGE = 2200
+MAX_IMAGE_EDGE = 2400
+MAX_OCR_IMAGE_EDGE = 2000
 MAX_SHEET_FULL_ROWS = 120
 MAX_SHEET_PREVIEW_ROWS = 30
 MAX_TEXT_CHARS_TOTAL = 60_000
@@ -327,12 +328,12 @@ def _parse_image(path: Path) -> Dict[str, Any]:
     }
 
 
-def load_image_for_llm(path: Path) -> Tuple[bytes, str]:
+def _open_normalized_rgb(path: Path, max_edge: int) -> Image.Image:
     with Image.open(path) as img:
         # Reduce decode memory drastically for large phone camera JPEGs on low-RAM servers
         if (img.format or "").upper() == "JPEG":
             try:
-                img.draft("RGB", (MAX_IMAGE_EDGE, MAX_IMAGE_EDGE))
+                img.draft("RGB", (max_edge, max_edge))
             except Exception:
                 pass
         # Fix sideways/upside-down EXIF orientation from phone cameras so OCR/PNR reads upright
@@ -349,19 +350,55 @@ def load_image_for_llm(path: Path) -> Tuple[bytes, str]:
         elif img.mode != "RGB":
             out_img = img.convert("RGB")
         else:
-            out_img = img
+            out_img = img.copy()
 
         w, h = out_img.size
-        max_side = max(w, h)
-        if max_side > MAX_IMAGE_EDGE:
-            out_img.thumbnail((MAX_IMAGE_EDGE, MAX_IMAGE_EDGE), Image.Resampling.LANCZOS)
+        if max(w, h) > max_edge:
+            out_img.thumbnail((max_edge, max_edge), Image.Resampling.LANCZOS)
+        return out_img
 
-        buf = io.BytesIO()
-        if path.suffix.lower() == ".png" and max_side <= 1200:
-            out_img.save(buf, format="PNG", optimize=True)
-            return buf.getvalue(), "image/png"
-        out_img.save(buf, format="JPEG", quality=92, optimize=True)
-        return buf.getvalue(), "image/jpeg"
+
+def _build_ocr_enhanced_jpeg(rgb_img: Image.Image) -> bytes:
+    """Create a crisp high-contrast grayscale + sharpened copy to disambiguate 1/7, 6/8/9, 0/8, 3/8."""
+    gray = rgb_img.convert("L")
+    if max(gray.size) > MAX_OCR_IMAGE_EDGE:
+        gray.thumbnail((MAX_OCR_IMAGE_EDGE, MAX_OCR_IMAGE_EDGE), Image.Resampling.LANCZOS)
+    # Remove glare/tint and expand ink-vs-paper contrast
+    gray = ImageOps.autocontrast(gray, cutoff=0.5)
+    gray = ImageEnhance.Contrast(gray).enhance(1.38)
+    # Mild unsharp mask crisps up top bars (7 vs 1) and loops (6 vs 8 vs 9)
+    gray = gray.filter(ImageFilter.UnsharpMask(radius=1.3, percent=170, threshold=2))
+    gray = ImageEnhance.Sharpness(gray).enhance(1.30)
+    buf = io.BytesIO()
+    gray.save(buf, format="JPEG", quality=92, optimize=True)
+    return buf.getvalue()
+
+
+def load_image_for_llm(path: Path) -> Tuple[bytes, str]:
+    out_img = _open_normalized_rgb(path, MAX_IMAGE_EDGE)
+    max_side = max(out_img.size)
+    buf = io.BytesIO()
+    if path.suffix.lower() == ".png" and max_side <= 1400:
+        out_img.save(buf, format="PNG", optimize=True)
+        return buf.getvalue(), "image/png"
+    out_img.save(buf, format="JPEG", quality=94, optimize=True)
+    return buf.getvalue(), "image/jpeg"
+
+
+def load_image_pair_for_vision(path: Path) -> List[Tuple[bytes, str]]:
+    """Return [original_clean, auto_enhanced_ocr] for sharper reading of small/faded digits & text."""
+    out_img = _open_normalized_rgb(path, MAX_IMAGE_EDGE)
+    max_side = max(out_img.size)
+    orig_buf = io.BytesIO()
+    if path.suffix.lower() == ".png" and max_side <= 1400:
+        out_img.save(orig_buf, format="PNG", optimize=True)
+        orig_pair = (orig_buf.getvalue(), "image/png")
+    else:
+        out_img.save(orig_buf, format="JPEG", quality=94, optimize=True)
+        orig_pair = (orig_buf.getvalue(), "image/jpeg")
+
+    enhanced_bytes = _build_ocr_enhanced_jpeg(out_img)
+    return [orig_pair, (enhanced_bytes, "image/jpeg")]
 
 
 def _split_into_chunks(text: str, chunk_size: int = 2200, overlap: int = 200, prefix: str = "Part") -> List[Dict[str, str]]:

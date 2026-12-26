@@ -12,7 +12,7 @@ from google import genai
 from google.genai import types
 
 from app.config import get_settings
-from app.parsers import load_image_for_llm
+from app.parsers import load_image_for_llm, load_image_pair_for_vision
 
 _GEMINI_MODELS_CACHE: Dict[str, Any] = {"key_hash": "", "ts": 0.0, "models": []}
 _GEMINI_CLIENT_CACHE: Dict[str, Any] = {"key_hash": "", "client": None}
@@ -43,7 +43,12 @@ Core rules:
 6. Show brief step-by-step reasoning for math, logic, or code. Format code cleanly in fenced Markdown blocks.
 7. FOLLOW-UP FOCUS & EXACT IMAGE READING (VERY IMPORTANT):
    - When the user sends a short follow-up like "acche se dekho", "kuch galti hai", "ye galat hai", "dobara check karo", "check again", "phir se batao", or "aur detail me", **stay strictly focused on the EXACT same item/question from the previous turn** (for example, if the previous turn was about a PNR number, re-read the PNR number digit-by-digit and compare with your previous answer). **NEVER jump to unrelated details or switch topics** (like random spelling mistakes elsewhere on a ticket) unless the user asks!
-   - For photos of tickets, PNRs, bills, receipts, IDs, forms, OTPs, or numbers: locate the exact label (e.g. `PNR NO:` / `PNR:`), carefully read EVERY digit/character left-to-right (Indian Railway PNR numbers are **10 digits**), and double-check easily confused digits (`0/8/6/9`, `1/7`, `3/8`, `5/6`). If any digit is blurry, faded, or cut off, say honestly which digits are unclear instead of guessing."""
+   - For photos of tickets, PNRs, bills, receipts, IDs, forms, OTPs, or numbers: locate the exact label (e.g. `PNR NO:` / `PNR:`), carefully read EVERY digit/character left-to-right (Indian Railway PNR numbers are **10 digits**). When two versions of the same photo are provided (Original + Enhanced high-contrast copy), compare BOTH copies carefully for every single digit!
+   - Specifically inspect stroke shapes to avoid digit confusion:
+     * **`1` vs `7`**: `7` has a clear horizontal flat top bar extending left (often with a slanted stem); `1` is primarily a vertical stem (at most a tiny angled serif).
+     * **`6` vs `8` vs `9`**: `6` has a **closed bottom loop** and an **open upper-right side**; `9` has a **closed top loop** and an **open/curved lower-left tail**; `8` has **TWO fully closed loops** (top AND bottom).
+     * **`0` vs `8` / `3` vs `8` / `5` vs `6`**: check whether the middle is open or closed/pinched, and verify exact digit count.
+   - If any single digit is genuinely blurry, faded, or cut off, state honestly which exact position(s) are unsure instead of guessing."""
 
 CUSTOM_MODES: Dict[str, str] = {
     "general": "",
@@ -140,7 +145,7 @@ def _parse_retry_delay(msg: str, default_seconds: int = _RATE_LIMIT_COOLDOWN_SEC
     return default_seconds
 
 
-def _rank_gemini_models(model_ids: List[str], speed_mode: str = "fast") -> List[str]:
+def _rank_gemini_models(model_ids: List[str], speed_mode: str = "fast", prefer_vision: bool = False) -> List[str]:
     if not model_ids:
         return ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
 
@@ -154,7 +159,17 @@ def _rank_gemini_models(model_ids: List[str], speed_mode: str = "fast") -> List[
         m = re.search(r"gemini-(\d+(?:\.\d+)?)", low)
         ver = float(m.group(1)) if m else 0.0
 
-        if speed_mode == "fast":
+        if prefer_vision:
+            # For images / OCR / scanned PDFs: prefer FULL Flash (non-lite) or Pro FIRST for sharp digit accuracy!
+            if "flash" in low and "lite" not in low:
+                tier = 0 if ver >= 3.0 else 1
+            elif "pro" in low:
+                tier = 2 if ver >= 3.0 else 3
+            elif "flash-lite" in low or ("flash" in low and "lite" in low):
+                tier = 4 if ver >= 3.0 else 5
+            else:
+                tier = 7
+        elif speed_mode == "fast":
             # Prefer live, low-latency 3.x flash-lite models FIRST (2.x is deprecated 404 for new keys)
             if "flash-lite" in low or ("flash" in low and "lite" in low):
                 tier = 0 if ver >= 3.0 else 3
@@ -210,7 +225,12 @@ def _get_cached_gemini_models(api_key: str, force_refresh: bool = False) -> List
     return list(ranked)
 
 
-def _build_gemini_candidates(api_key: str, requested_model: str | None, speed_mode: str) -> List[str]:
+def _build_gemini_candidates(
+    api_key: str,
+    requested_model: str | None,
+    speed_mode: str,
+    prefer_vision: bool = False,
+) -> List[str]:
     requested = (requested_model or "auto").strip()
     kh = _key_hash(api_key)
     try:
@@ -219,12 +239,16 @@ def _build_gemini_candidates(api_key: str, requested_model: str | None, speed_mo
         available = []
 
     raw_gemini = [m for m in available if "gemini" in m.lower() and _cooldown_key(m, kh) not in _DEAD_MODELS]
-    ranked = _rank_gemini_models(raw_gemini, speed_mode=speed_mode) if raw_gemini else ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+    ranked = (
+        _rank_gemini_models(raw_gemini, speed_mode=speed_mode, prefer_vision=prefer_vision)
+        if raw_gemini
+        else ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"]
+    )
 
-    # Always prefer healthy models first; if all are briefly cooled down, still try best ranked models (flash-lite!) first
+    # Always prefer healthy models first; if all are briefly cooled down, still try best ranked models first
     healthy = [m for m in ranked if not _is_model_cooled_down(m, kh)]
     cooling = [m for m in ranked if _is_model_cooled_down(m, kh)]
-    if speed_mode == "fast":
+    if speed_mode == "fast" and not prefer_vision:
         def fast_sort(m: str) -> Tuple[int, float, int]:
             measured = _MODEL_TTFT_MS.get(m)
             slow_flag = 1 if (measured is not None and measured > 6000) else 0
@@ -254,12 +278,14 @@ def _build_gemini_config(
     personality: str = "friendly",
     custom_mode: str = "general",
     memory_text: str = "",
+    has_images: bool = False,
 ) -> types.GenerateContentConfig:
     kwargs: Dict[str, Any] = {
         "system_instruction": _build_system_prompt(language, personality, custom_mode, memory_text),
-        "temperature": 0.55 if personality == "friendly" else 0.3,
+        # Use near-zero temperature on images/OCR so digits (1/7, 6/8/9) are read deterministically!
+        "temperature": 0.05 if has_images else (0.55 if personality == "friendly" else 0.3),
     }
-    if include_thinking_cfg and speed_mode == "fast" and model_name not in _NO_THINKING_CFG_MODELS:
+    if include_thinking_cfg and speed_mode == "fast" and not has_images and model_name not in _NO_THINKING_CFG_MODELS:
         low = model_name.lower()
         if "gemini-3" in low:
             kwargs["thinking_config"] = types.ThinkingConfig(thinking_level=types.ThinkingLevel.LOW)
@@ -479,9 +505,25 @@ def _prepare_gemini_contents(
             continue
         if f.get("kind") == "image":
             try:
-                img_bytes, mime = load_image_for_llm(path)
-                print(f"[NEURON] attached image {f.get('original_name')} ({len(img_bytes)//1024} KB, {mime})", flush=True)
-                current_parts.append(types.Part.from_bytes(data=img_bytes, mime_type=mime))
+                pair = load_image_pair_for_vision(path)
+                orig_bytes, orig_mime = pair[0]
+                enh_bytes, enh_mime = pair[1]
+                name = f.get("original_name") or "photo"
+                print(
+                    f"[NEURON] attached image {name} (orig={len(orig_bytes)//1024}KB {orig_mime}, enhanced={len(enh_bytes)//1024}KB {enh_mime})",
+                    flush=True,
+                )
+                current_parts.append(
+                    types.Part.from_text(
+                        text=(
+                            f"Photo '{name}' is attached below in TWO views for accurate reading: "
+                            "View 1 = original photo, View 2 = auto-enhanced high-contrast sharpened copy. "
+                            "Compare BOTH views carefully (check 1 vs 7 top bar, and 6 vs 8 vs 9 loops) before answering."
+                        )
+                    )
+                )
+                current_parts.append(types.Part.from_bytes(data=orig_bytes, mime_type=orig_mime))
+                current_parts.append(types.Part.from_bytes(data=enh_bytes, mime_type=enh_mime))
             except Exception as e:
                 if f.get("_is_context"):
                     print(f"[NEURON] skipped unreadable context image {f.get('original_name')}: {e}", flush=True)
@@ -551,7 +593,13 @@ def _stream_gemini(
 
     client = _get_gemini_client(api_key)
     kh = _key_hash(api_key)
-    candidates = _build_gemini_candidates(api_key, requested_model or s["GEMINI_MODEL"], speed_mode)
+    has_visual = any(
+        f.get("kind") == "image" or (f.get("kind") == "pdf" and f.get("is_scanned"))
+        for f in attached_files
+    )
+    candidates = _build_gemini_candidates(
+        api_key, requested_model or s["GEMINI_MODEL"], speed_mode, prefer_vision=has_visual
+    )
     contents = _prepare_gemini_contents(user_prompt, history, attached_files)
 
     last_error: Exception | None = None
@@ -564,7 +612,7 @@ def _stream_gemini(
         last_model = target_model
         attempted.append(target_model)
         emitted_any = False
-        include_thinking = speed_mode == "fast" and target_model not in _NO_THINKING_CFG_MODELS
+        include_thinking = speed_mode == "fast" and not has_visual and target_model not in _NO_THINKING_CFG_MODELS
         use_search = web_search and target_model not in _NO_SEARCH_MODELS
         web_sources_seen: set[str] = set()
         web_sources: List[Dict[str, str]] = []
@@ -579,6 +627,7 @@ def _stream_gemini(
                 personality=personality,
                 custom_mode=custom_mode,
                 memory_text=memory_text,
+                has_images=has_visual,
             )
             t_start = time.perf_counter()
             ttft_logged = False
