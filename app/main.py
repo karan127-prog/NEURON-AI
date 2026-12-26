@@ -673,10 +673,12 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.5.1"
-APP_UPDATE_NOTES = "Richer, slightly brighter moving starfield across every chat background!"
+APP_VERSION = "3.5.2"
+APP_UPDATE_NOTES = "Proper LaTeX math equations (KaTeX), clean headings & dividers, fixed list numbering, and keep attachments intact when switching models!"
 APP_CHANGELOG = [
-    "Added more tiny moving stars in every chat and Personal Space (95 on mobile, 165 on desktop) with a slightly clearer twinkle.",
+    "Math equations (fractions, partial derivatives, integrals, trig, powers) now render crisply with KaTeX — plus clean Unicode fallback while streaming/offline.",
+    "Added support for ####–###### headings, --- horizontal divider lines, and preserved ordered list numbering (1., 2., 3. / 9., 10.).",
+    "Switching AI provider/model or saving Settings now keeps your selected model and attached photo/files intact.",
 ]
 
 

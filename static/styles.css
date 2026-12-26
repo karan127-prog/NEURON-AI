@@ -781,6 +781,61 @@ html, body {
   background: rgba(255, 255, 255, 0.14);
 }
 
+/* Markdown headings, horizontal rules & KaTeX math rendering */
+.bubble-text h4,
+.bubble-text h5,
+.bubble-text h6 {
+  margin: 14px 0 6px;
+  font-weight: 600;
+  line-height: 1.38;
+  color: var(--text);
+}
+.bubble-text h4 { font-size: 1rem; }
+.bubble-text h5 { font-size: 0.94rem; }
+.bubble-text h6 { font-size: 0.88rem; color: var(--text-muted); }
+
+.bubble-text hr.md-hr {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 16px 0;
+}
+
+.bubble-text .katex {
+  font-size: 1.04em;
+  color: inherit;
+}
+
+.bubble-text .katex-display {
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+}
+
+[data-theme="light"] .bubble-text .katex-display {
+  background: rgba(0, 0, 0, 0.03);
+}
+
+.bubble-text .math-fallback {
+  font-family: "Geist Mono", ui-monospace, monospace;
+  font-size: 0.92em;
+  color: var(--text);
+}
+
+.bubble-text .math-fallback-block {
+  display: block;
+  margin: 10px 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-subtle);
+  overflow-x: auto;
+}
+
 .msg-meta {
   margin-top: 10px;
   display: flex;

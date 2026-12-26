@@ -302,9 +302,49 @@
       .trim();
   }
 
+  function formatMathFallback(tex) {
+    let s = String(tex || "").trim();
+    s = s.replace(/\\left\s*/g, "").replace(/\\right\s*/g, "");
+    s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1)/($2)");
+    s = s.replace(/\\frac\{([^{}]+)\}\{([^{}]+)\}/g, "($1)/($2)");
+    const map = {
+      "\\partial": "∂", "\\implies": "⇒", "\\Rightarrow": "⇒", "\\rightarrow": "→", "\\to": "→",
+      "\\cdot": "·", "\\times": "×", "\\div": "÷", "\\pm": "±", "\\le": "≤", "\\leq": "≤",
+      "\\ge": "≥", "\\geq": "≥", "\\neq": "≠", "\\ne": "≠", "\\approx": "≈", "\\infty": "∞",
+      "\\int": "∫", "\\sum": "∑", "\\prod": "∏", "\\sqrt": "√", "\\pi": "π", "\\theta": "θ",
+      "\\alpha": "α", "\\beta": "β", "\\gamma": "γ", "\\delta": "δ", "\\lambda": "λ", "\\mu": "μ",
+      "\\sigma": "σ", "\\phi": "φ", "\\omega": "ω", "\\Delta": "Δ", "\\Sigma": "Σ",
+      "\\sin": "sin", "\\cos": "cos", "\\tan": "tan", "\\cot": "cot", "\\sec": "sec", "\\csc": "csc",
+      "\\log": "log", "\\ln": "ln", "\\lim": "lim", "\\quad": "  ", "\\qquad": "    ", "\\,": " ",
+    };
+    for (const [k, v] of Object.entries(map)) s = s.split(k).join(v);
+    s = s.replace(/\\text\{([^{}]+)\}/g, "$1").replace(/\\mathrm\{([^{}]+)\}/g, "$1");
+    s = s.replace(/\^\{([^{}]+)\}/g, "^($1)").replace(/_\{([^{}]+)\}/g, "_($1)");
+    return escapeHtml(s);
+  }
+
+  function renderMathExpr(tex, displayMode) {
+    const clean = String(tex || "").trim();
+    if (!clean) return "";
+    if (window.katex && typeof window.katex.renderToString === "function") {
+      try {
+        return window.katex.renderToString(clean, {
+          displayMode: Boolean(displayMode),
+          throwOnError: false,
+          strict: false,
+        });
+      } catch {}
+    }
+    const fb = formatMathFallback(clean);
+    return displayMode
+      ? `<span class="math-fallback math-fallback-block">${fb}</span>`
+      : `<span class="math-fallback">${fb}</span>`;
+  }
+
   function renderMarkdown(md) {
     if (!md) return "";
     const codeBlocks = [];
+    const mathBlocks = [];
     let text = String(md).replace(/\r\n/g, "\n");
 
     text = text.replace(/```([a-zA-Z0-9_+-]*)\n?([\s\S]*?)```/g, (_, lang, code) => {
@@ -323,6 +363,26 @@
         `<pre><div class="code-actions">${previewBtn}<button class="copy-code-btn" type="button">Copy</button></div><code ${label}>${safeCode}</code></pre>`
       );
       return `@@CODEBLOCK_${idx}@@`;
+    });
+
+    // Extract LaTeX display math ($$...$$ and \[...\]) before HTML escaping / italic parsing
+    const stashMath = (expr, displayMode) => {
+      const idx = mathBlocks.length;
+      mathBlocks.push(renderMathExpr(expr, displayMode));
+      return displayMode ? `\n@@MATHBLOCK_${idx}@@\n` : `@@MATHINLINE_${idx}@@`;
+    };
+    text = text.replace(/\$\$([\s\S]+?)\$\$/g, (_, expr) => stashMath(expr, true));
+    text = text.replace(/\\\[([\s\S]+?)\\\]/g, (_, expr) => stashMath(expr, true));
+    text = text.replace(/\\\(([\s\S]+?)\\\)/g, (_, expr) => stashMath(expr, false));
+    // Inline $...$ — carefully ignore currency prices like "$100" or "$50 and $60"
+    text = text.replace(/(?<!\\)\$(?!\s)((?:\\\$|[^$\n])+?)(?<!\s)\$/g, (full, expr) => {
+      const trimmed = expr.trim();
+      if (!trimmed) return full;
+      // Plain number / currency like "$100" or "$1,200.50" is NOT math
+      if (/^\d[\d,.\s]*$/.test(trimmed)) return full;
+      // If it doesn't contain any math cue (\, ^, _, =, +, -, *, /, letters) skip
+      if (!/[\\^_=+\-*/a-zA-Z]/.test(trimmed)) return full;
+      return stashMath(trimmed, false);
     });
 
     text = escapeHtml(text);
@@ -347,12 +407,25 @@
         continue;
       }
 
+      if (/^@@MATHBLOCK_\d+@@$/.test(line.trim())) {
+        const idx = Number(line.trim().match(/\d+/)[0]);
+        out.push(mathBlocks[idx]);
+        i++;
+        continue;
+      }
+
       if (!line.trim()) {
         i++;
         continue;
       }
 
-      const hm = line.match(/^(#{1,3})\s+(.*)$/);
+      if (/^\s*(?:[-*_]\s*){3,}$/.test(line)) {
+        out.push('<hr class="md-hr" />');
+        i++;
+        continue;
+      }
+
+      const hm = line.match(/^(#{1,6})\s+(.*)$/);
       if (hm) {
         const lvl = hm[1].length;
         out.push(`<h${lvl}>${inline(hm[2])}</h${lvl}>`);
@@ -409,12 +482,15 @@
       }
 
       if (/^\s*\d+\.\s+/.test(line)) {
+        const startMatch = line.match(/^\s*(\d+)\.\s+/);
+        const startNum = startMatch ? Number(startMatch[1]) : 1;
         const items = [];
         while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
           items.push(`<li>${inline(lines[i].replace(/^\s*\d+\.\s+/, ""))}</li>`);
           i++;
         }
-        out.push(`<ol>${items.join("")}</ol>`);
+        const startAttr = startNum > 1 ? ` start="${startNum}"` : "";
+        out.push(`<ol${startAttr}>${items.join("")}</ol>`);
         continue;
       }
 
@@ -422,11 +498,13 @@
       while (
         i < lines.length &&
         lines[i].trim() !== "" &&
-        !/^(#{1,3})\s+/.test(lines[i]) &&
+        !/^(#{1,6})\s+/.test(lines[i]) &&
+        !/^\s*(?:[-*_]\s*){3,}$/.test(lines[i]) &&
         !/^\s*[-*]\s+/.test(lines[i]) &&
         !/^\s*\d+\.\s+/.test(lines[i]) &&
         !lines[i].startsWith("&gt; ") &&
-        !/^@@CODEBLOCK_\d+@@$/.test(lines[i].trim())
+        !/^@@CODEBLOCK_\d+@@$/.test(lines[i].trim()) &&
+        !/^@@MATHBLOCK_\d+@@$/.test(lines[i].trim())
       ) {
         pLines.push(inline(lines[i]));
         i++;
@@ -434,7 +512,10 @@
       out.push(`<p>${pLines.join("<br>")}</p>`);
     }
 
-    return out.join("\n").replace(/@@CODEBLOCK_(\d+)@@/g, (_, idx) => codeBlocks[Number(idx)] || "");
+    return out
+      .join("\n")
+      .replace(/@@MATH(?:BLOCK|INLINE)_(\d+)@@/g, (_, idx) => mathBlocks[Number(idx)] || "")
+      .replace(/@@CODEBLOCK_(\d+)@@/g, (_, idx) => codeBlocks[Number(idx)] || "");
   }
 
   function fileIcon(kind) {
@@ -1250,6 +1331,8 @@
   }
 
   async function loadModels() {
+    // Preserve the user's selected model when changing/refreshing models, and keep attached files intact!
+    const prevModel = state.model;
     const p = state.provider;
     els.modelSelect.innerHTML = "";
     const addOpt = (val, label) => {
@@ -1264,13 +1347,16 @@
       const res = await fetch(`/api/models?provider=${encodeURIComponent(p)}`);
       if (!res.ok) throw new Error((await res.json()).detail || "Failed");
       const data = await res.json();
-      if (p !== "gemini" && (!data.models || !data.models.length)) {
+      const modelList = data.models || [];
+      if (p !== "gemini" && !modelList.length) {
         addOpt("", "No models found");
       } else {
-        for (const m of data.models || []) {
+        for (const m of modelList) {
           addOpt(m, m === data.recommended ? `${m} ★` : m);
         }
-        if (p === "gemini") {
+        if (prevModel && (prevModel === "auto" || modelList.includes(prevModel))) {
+          els.modelSelect.value = prevModel;
+        } else if (p === "gemini") {
           els.modelSelect.value = state.status?.providers?.gemini?.model || "auto";
         } else if (data.recommended) {
           els.modelSelect.value = data.recommended;
@@ -1284,6 +1370,7 @@
       state.model = els.modelSelect.value || "auto";
     }
     updateBrainUI();
+    renderAttachedChips();
   }
 
   async function fetchFiles() {
@@ -2789,8 +2876,14 @@
       });
       if (!res.ok) throw new Error("Failed to save settings");
       state._webSearchInitDone = false;
+      // Keep attached files & selected model across settings save (never clear user attachments!)
+      const savedProv = localStorage.getItem("neuron_provider_v1");
+      if (savedProv && els.providerSelect.value !== savedProv) {
+        els.providerSelect.value = savedProv;
+      }
       await fetchStatus();
       await loadModels();
+      renderAttachedChips();
       els.cfgGeminiKey.value = "";
       els.cfgTavilyKey.value = "";
       els.cfgCfToken.value = "";
@@ -2810,16 +2903,20 @@
     }
   }
 
-  // Events
+  // Events — changing provider/model never clears or detaches your attached photo/files!
   els.providerSelect.addEventListener("change", () => {
     state.provider = els.providerSelect.value;
+    localStorage.setItem("neuron_provider_v1", state.provider);
     updateBrainUI();
     loadModels();
+    renderAttachedChips();
   });
 
   els.modelSelect.addEventListener("change", () => {
     state.model = els.modelSelect.value;
+    localStorage.setItem("neuron_model_v1", state.model);
     updateBrainUI();
+    renderAttachedChips();
   });
 
   document.querySelectorAll(".speed-btn").forEach((btn) => {
