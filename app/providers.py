@@ -111,10 +111,10 @@ def _get_gemini_client(api_key: str) -> genai.Client:
     kh = _key_hash(api_key)
     if _GEMINI_CLIENT_CACHE["key_hash"] == kh and _GEMINI_CLIENT_CACHE["client"] is not None:
         return _GEMINI_CLIENT_CACHE["client"]
-    # 11s HTTP timeout (Google requires >=10s minimum deadline) prevents stalled models from hanging
+    # 180s HTTP timeout so long math sheets, essays, and code replies never get killed mid-stream at 11s!
     client = genai.Client(
         api_key=api_key,
-        http_options=types.HttpOptions(timeout=11000),
+        http_options=types.HttpOptions(timeout=180000),
     )
     _GEMINI_CLIENT_CACHE["key_hash"] = kh
     _GEMINI_CLIENT_CACHE["client"] = client
@@ -138,11 +138,11 @@ def _is_model_cooled_down(model_name: str, key_hash: str = "") -> bool:
 def _parse_retry_delay(msg: str, default_seconds: int = _RATE_LIMIT_COOLDOWN_SECONDS) -> int:
     m = re.search(r"retryDelay[\"']?\s*[:=]\s*[\"']?(\d+(?:\.\d+)?)s", msg, flags=re.IGNORECASE)
     if m:
-        return max(10, min(90, int(float(m.group(1))) + 2))
+        return max(8, min(45, int(float(m.group(1))) + 1))
     m2 = re.search(r"retry in\s+(\d+(?:\.\d+)?)s", msg, flags=re.IGNORECASE)
     if m2:
-        return max(10, min(90, int(float(m2.group(1))) + 2))
-    return default_seconds
+        return max(8, min(45, int(float(m2.group(1))) + 1))
+    return min(45, default_seconds)
 
 
 def _rank_gemini_models(model_ids: List[str], speed_mode: str = "fast", prefer_vision: bool = False) -> List[str]:
@@ -159,26 +159,19 @@ def _rank_gemini_models(model_ids: List[str], speed_mode: str = "fast", prefer_v
         m = re.search(r"gemini-(\d+(?:\.\d+)?)", low)
         ver = float(m.group(1)) if m else 0.0
 
-        if prefer_vision:
-            # For images / OCR / scanned PDFs: prefer FULL Flash (non-lite) or Pro FIRST for sharp digit accuracy!
-            if "flash" in low and "lite" not in low:
-                tier = 0 if ver >= 3.0 else 1
-            elif "pro" in low:
-                tier = 2 if ver >= 3.0 else 3
-            elif "flash-lite" in low or ("flash" in low and "lite" in low):
-                tier = 4 if ver >= 3.0 else 5
-            else:
-                tier = 7
-        elif speed_mode == "fast":
-            # Prefer live, low-latency 3.x flash-lite models FIRST (2.x is deprecated 404 for new keys)
+        if "gemini-3.5-flash-lite" in low:
+            # User-chosen default for ALL chats (text & images): fast, high-quota, great with dual-view OCR!
+            tier = 0
+        elif speed_mode == "fast" or prefer_vision:
+            # Prefer live 3.x flash-lite FIRST (highest quota & speed), then full flash, then pro
             if "flash-lite" in low or ("flash" in low and "lite" in low):
-                tier = 0 if ver >= 3.0 else 3
-            elif "flash" in low:
                 tier = 1 if ver >= 3.0 else 4
+            elif "flash" in low:
+                tier = 2 if ver >= 3.0 else 5
             elif "pro" in low:
-                tier = 5 if ver >= 3.0 else 6
+                tier = 6 if ver >= 3.0 else 7
             else:
-                tier = 7
+                tier = 8
         else:
             if "pro" in low:
                 tier = 0 if ver >= 3.0 else 4
@@ -612,6 +605,7 @@ def _stream_gemini(
         last_model = target_model
         attempted.append(target_model)
         emitted_any = False
+        generated_so_far = ""
         include_thinking = speed_mode == "fast" and not has_visual and target_model not in _NO_THINKING_CFG_MODELS
         use_search = web_search and target_model not in _NO_SEARCH_MODELS
         web_sources_seen: set[str] = set()
@@ -630,6 +624,7 @@ def _stream_gemini(
                 has_images=has_visual,
             )
             t_start = time.perf_counter()
+            last_chunk_ts = t_start
             ttft_logged = False
             try:
                 stream = client.models.generate_content_stream(
@@ -644,13 +639,18 @@ def _stream_gemini(
                             web_sources.append(ws)
                     piece = getattr(chunk, "text", None) or ""
                     if piece:
+                        now_ts = time.perf_counter()
                         if not ttft_logged:
-                            ttft_ms = (time.perf_counter() - t_start) * 1000
+                            ttft_ms = (now_ts - t_start) * 1000
                             _MODEL_TTFT_MS[target_model] = ttft_ms
                             print(f"[NEURON] {target_model} ttft={ttft_ms/1000:.2f}s search={use_search} think_low={include_thinking}", flush=True)
                             ttft_logged = True
+                        last_chunk_ts = now_ts
                         emitted_any = True
+                        generated_so_far += piece
                         yield {"type": "chunk", "text": piece, "model": target_model, "provider": "gemini"}
+                    elif (time.perf_counter() - last_chunk_ts) > 45.0:
+                        raise TimeoutError("Stream stalled with no new output for 45s")
 
                 if web_sources:
                     yield {"type": "web_sources", "web_sources": web_sources[:6], "model": target_model, "provider": "gemini"}
@@ -670,8 +670,45 @@ def _stream_gemini(
                 elapsed = time.perf_counter() - t_start
                 print(f"[NEURON] {target_model} failed in {elapsed:.2f}s (search={use_search}, think_low={include_thinking}): {msg[:350]}", flush=True)
                 if emitted_any:
-                    if "504" in msg or "DEADLINE_EXCEEDED" in msg or "timeout" in msg.lower():
-                        raise ProviderError("Response timed out mid-way — tap Regenerate to continue.") from e
+                    # Seamless auto-continue up to 2 times if stream got interrupted mid-way on a long answer!
+                    resumed = False
+                    for _cont in range(2):
+                        tail = generated_so_far[-1200:]
+                        cont_contents = list(contents) + [
+                            types.Content(role="model", parts=[types.Part.from_text(text=tail)]),
+                            types.Content(
+                                role="user",
+                                parts=[types.Part.from_text(text="Continue EXACTLY from the very last character where you stopped. Do NOT repeat anything already written.")],
+                            ),
+                        ]
+                        try:
+                            cont_stream = client.models.generate_content_stream(
+                                model=target_model,
+                                contents=cont_contents,
+                                config=config,
+                            )
+                            got_more = False
+                            cont_last = time.perf_counter()
+                            for cchunk in cont_stream:
+                                cpiece = getattr(cchunk, "text", None) or ""
+                                if cpiece:
+                                    got_more = True
+                                    cont_last = time.perf_counter()
+                                    generated_so_far += cpiece
+                                    yield {"type": "chunk", "text": cpiece, "model": target_model, "provider": "gemini"}
+                                elif (time.perf_counter() - cont_last) > 45.0:
+                                    raise TimeoutError("Continuation stalled for 45s")
+                            if got_more:
+                                resumed = True
+                                break
+                        except Exception as cont_err:
+                            print(f"[NEURON] {target_model} auto-continue {_cont+1} failed: {str(cont_err)[:220]}", flush=True)
+                    if resumed:
+                        if web_sources:
+                            yield {"type": "web_sources", "web_sources": web_sources[:6], "model": target_model, "provider": "gemini"}
+                        return
+                    if "504" in msg or "DEADLINE_EXCEEDED" in msg or "timeout" in msg.lower() or "stalled" in msg.lower():
+                        raise ProviderError("Stopped responding after waiting with no new output — tap Regenerate to continue.") from e
                     raise ProviderError(f"Connection interrupted ({target_model}). Tap Regenerate to retry.") from e
                 if include_thinking and _is_thinking_unsupported_error(msg):
                     _NO_THINKING_CFG_MODELS.add(target_model)
@@ -703,7 +740,7 @@ def _stream_gemini(
     msg = str(last_error) if last_error else "Unknown error"
     if saw_429:
         raise ProviderError(
-            "Gemini free-tier quota limit reached right now. Wait ~20–30 seconds and retry — or add your own free Gemini API key in Settings → Preferences."
+            "AI servers are busy right now (rate limit reached). Please wait ~20–30 seconds and tap Regenerate."
         ) from last_error
     if saw_503 or "503" in msg or "UNAVAILABLE" in msg.upper():
         raise ProviderError(f"Gemini servers are temporarily busy right now ({', '.join(attempted[:3])}). Tap Regenerate in a few seconds.") from last_error
@@ -753,14 +790,28 @@ def stream_reply(
         except ProviderError as gem_err:
             # #10 Free Multi-Brain Auto-Fallback: if Gemini hits quota/503 and Groq/OpenRouter/NVIDIA key is configured, switch seamlessly!
             err_low = str(gem_err).lower()
-            fallback_ok = bool(s.get("OPENAI_COMPAT_API_KEY") and s.get("OPENAI_COMPAT_BASE_URL"))
-            if fallback_ok and any(k in err_low for k in ("quota", "rate limit", "busy", "429", "503", "unavailable")):
-                print(f"[NEURON] Gemini fallback -> openai_compat ({gem_err})", flush=True)
-                yield from _stream_openai_compat(
-                    s, None, user_prompt, history, attached_files,
-                    language=language, personality=personality, custom_mode=custom_mode, memory_text=memory_text,
-                )
-                return
+            is_limit_err = any(k in err_low for k in ("quota", "rate limit", "busy", "429", "503", "unavailable"))
+            if is_limit_err:
+                if s.get("OPENAI_COMPAT_API_KEY") and s.get("OPENAI_COMPAT_BASE_URL"):
+                    print(f"[NEURON] Gemini fallback -> openai_compat ({gem_err})", flush=True)
+                    yield from _stream_openai_compat(
+                        s, None, user_prompt, history, attached_files,
+                        language=language, personality=personality, custom_mode=custom_mode, memory_text=memory_text,
+                    )
+                    return
+                if s.get("GROQ_API_KEY"):
+                    groq_s = {
+                        **s,
+                        "OPENAI_COMPAT_API_KEY": s["GROQ_API_KEY"],
+                        "OPENAI_COMPAT_BASE_URL": "https://api.groq.com/openai/v1",
+                        "OPENAI_COMPAT_MODEL": s.get("GROQ_MODEL") or "llama-3.3-70b-versatile",
+                    }
+                    print(f"[NEURON] Gemini fallback -> groq ({gem_err})", flush=True)
+                    yield from _stream_openai_compat(
+                        groq_s, None, user_prompt, history, [],
+                        language=language, personality=personality, custom_mode=custom_mode, memory_text=memory_text,
+                    )
+                    return
             raise
 
     if provider == "openai_compat":

@@ -674,7 +674,9 @@ def db_create_backup_file(out_path: Path) -> Path:
 # Usage Quotas & Reminders
 # ---------------------------------------------------------------------------
 def _today_key() -> str:
-    return time.strftime("%Y-%m-%d", time.localtime())
+    # Use IST (UTC+05:30) so daily user limits reset cleanly at 12:00 AM India time every night!
+    ist_now = time.time() + (5 * 3600 + 30 * 60)
+    return time.strftime("%Y-%m-%d", time.gmtime(ist_now))
 
 
 def db_get_usage_today(username: str) -> int:

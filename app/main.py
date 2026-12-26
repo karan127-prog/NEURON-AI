@@ -673,12 +673,14 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.5.2"
-APP_UPDATE_NOTES = "Proper LaTeX math equations (KaTeX), clean headings & dividers, fixed list numbering, and keep attachments intact when switching models!"
+APP_VERSION = "3.5.3"
+APP_UPDATE_NOTES = "No more 11-second cutoffs on long answers, gemini-3.5-flash-lite default for everyone, auto-continue on interruptions, and IST midnight limit resets!"
 APP_CHANGELOG = [
-    "Math equations (fractions, partial derivatives, integrals, trig, powers) now render crisply with KaTeX — plus clean Unicode fallback while streaming/offline.",
-    "Added support for ####–###### headings, --- horizontal divider lines, and preserved ordered list numbering (1., 2., 3. / 9., 10.).",
-    "Switching AI provider/model or saving Settings now keeps your selected model and attached photo/files intact.",
+    "Raised Gemini streaming timeout from 11s to 180s with 45s idle-stall detection — long answers (like Q1–Q12 math sheets) keep streaming as long as they're actively generating!",
+    "Added seamless auto-continue (up to 2 retries) if a connection drops mid-answer so you get the full reply in one bubble.",
+    "Set gemini-3.5-flash-lite as the default model for both text and image chats (fast, higher quota, paired with dual-view OCR enhancement).",
+    "Daily user message limits now reset at 12:00 AM IST every night; Admin accounts are always unlimited and excluded from usage counts.",
+    "Added automatic Groq fallback when Gemini hits temporary rate limits (if GROQ_API_KEY is configured).",
 ]
 
 
@@ -1718,7 +1720,9 @@ def api_chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse
         guest_remaining = max(0, GUEST_MSG_LIMIT - used)
     else:
         _check_user_quota(user)
-        db_record_usage(user["username"], "chat")
+        # Never count Admin against daily limits
+        if user.get("role") != "admin":
+            db_record_usage(user["username"], "chat")
 
     attached_files: List[Dict[str, Any]] = []
     if not is_guest:
