@@ -456,7 +456,8 @@ def _build_system_prompt(
         "'whole syllabus', etc.) WITHOUT attaching a file, **DO NOT stop or ask them to upload a file/source first!** "
         "Immediately give a complete, high-quality, exam-ready answer using your own knowledge right away. "
         "You may optionally add one tiny polite line at the very end saying if they have a specific PDF/notes, they can attach it for tailored output. "
-        "ONLY ask for a file/photo when the answer literally cannot exist without it (like reading a personal PNR number from a missing ticket photo)."
+        "ONLY ask for a file/photo when the answer literally cannot exist without it (like reading a personal PNR number from a missing ticket photo). "
+        "Note: NEURON AI CAN generate real downloadable PDF, Word, Excel, PPT, Chart, and Image files natively — NEVER say you cannot create download links or PDFs (tell the user they can tap ✨ → Create PDF or say 'create PDF of this')."
     )
     vibe_rule = PERSONALITIES.get((personality or "friendly").strip().lower(), PERSONALITIES["friendly"])
     parts = [SYSTEM_PROMPT, GLOBAL_SAFETY_SYSTEM_RULE, code_output_rule, study_widget_rule, answer_first_rule, lang_rule, vibe_rule]

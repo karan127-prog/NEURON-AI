@@ -706,10 +706,11 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.6.3"
-APP_UPDATE_NOTES = "No more asking for a PDF/source before giving notes — NEURON AI answers immediately using its own knowledge!"
+APP_VERSION = "3.6.4"
+APP_UPDATE_NOTES = "Short commands like 'into a pdf', 'as ppt', 'pdf me', and 'convert to pdf' now automatically create real downloadable files!"
 APP_CHANGELOG = [
-    "Added Answer-First rule: asking for short notes, quizzes, flashcards, or explanations on a topic (even if you mention 'pdf' without attaching one) immediately gives the full answer instead of asking you to upload a source first.",
+    "Natural short requests ('into a pdf', 'as a pdf', 'pdf me', 'iska pdf', 'convert to ppt', 'save as excel', etc.) now automatically generate real downloadable files from the active chat.",
+    "NEURON AI will no longer claim it cannot generate downloadable PDF/document links.",
 ]
 
 

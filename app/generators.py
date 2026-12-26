@@ -814,17 +814,37 @@ def register_generated_file(
 # ---------------------------------------------------------------------------
 def detect_creation_intent(message: str) -> Optional[str]:
     low = (message or "").lower().strip()
-    if not low or len(low) < 6:
+    if not low or len(low) < 3:
         return None
 
     # Ignore pure questions asking how/about/read/summarize
     if re.search(r"\b(summarize|summary|explain|read|analyze|what is in|from this|attached)\b", low):
-        if not re.search(r"\b(create|generate|make|build|design|draw|export|banao|bana do|banana)\b", low):
+        if not re.search(r"\b(create|generate|make|build|design|draw|export|convert|turn|save|banao|bana do|banana)\b", low):
             return None
+
+    # Direct short conversion requests without an explicit verb (e.g. "into a pdf", "as ppt", "pdf me", "iska pdf")
+    short_target = (
+        re.search(r"^\s*(?:convert\s+(?:this|it)\s+)?(?:into|as|in|to)\s+(?:a\s+|an\s+)?(pdf|ppt|pptx|excel|xlsx|word|docx)\s*(?:file|doc|document|format)?[.!?]*\s*$", low)
+        or re.search(r"\b(pdf|ppt|pptx|excel|xlsx|word|docx)\s+(?:me|mein|format|version|download)\b", low)
+        or re.search(r"\b(?:iska|iske|is|ye|yeh)\s+(pdf|ppt|pptx|excel|xlsx|word|docx)\b", low)
+        or re.search(r"^\s*(pdf|ppt|pptx|excel|xlsx|word|docx)\s*(?:please|pls|plz)?\s*[.!?]*\s*$", low)
+    )
+    if short_target:
+        tok = short_target.group(1)
+        if tok in ("ppt", "pptx"):
+            return "pptx"
+        if tok in ("excel", "xlsx"):
+            return "xlsx"
+        if tok in ("word", "docx"):
+            return "docx"
+        if tok == "pdf":
+            return "pdf"
 
     has_verb = bool(
         re.search(
-            r"\b(create|generate|make|build|design|draw|prepare|export|write|banao|bana\s*do|banado|bana\s*de|banade|bna\s*do|bnado|bnao|tayar|taiyar)\b",
+            r"\b(create|generate|make|build|design|draw|prepare|export|write|convert|turn|put|save|download|give|send|"
+            r"banao|bana\s*do|banado|bana\s*de|banade|bna\s*do|bnado|bnao|tayar|taiyar|"
+            r"kar\s*do|kardo|kar\s*de|karde|de\s*do|dedo|chahiye)\b",
             low,
         )
     )

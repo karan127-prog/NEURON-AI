@@ -1,0 +1,1038 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+  <title>NEURON AI</title>
+  <meta name="theme-color" content="#0a0a0a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="NEURON AI" />
+  <link rel="apple-touch-icon" href="/static/icon-192.png?v=47" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link rel="manifest" href="/static/manifest.json?v=47" />
+  <link rel="icon" type="image/png" href="/static/icon-192.png?v=47" />
+  <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=47" />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
+  <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
+  <link rel="stylesheet" href="/static/releases/v3.6.4/styles.css" />
+</head>
+<body>
+  <!-- Subtle monochrome moving stars behind every chat (dark theme) -->
+  <canvas id="starfield-canvas" class="starfield-canvas" aria-hidden="true"></canvas>
+
+  <!-- Native-style App Launch Splash Screen -->
+  <div id="app-splash" class="app-splash" aria-hidden="true">
+    <div class="splash-inner">
+      <img class="splash-logo" src="/static/icon.svg?v=47" alt="NEURON AI" width="56" height="56" style="border-radius:14px;" />
+      <div class="splash-title">NEURON <span>AI</span></div>
+    </div>
+  </div>
+
+  <!-- Optional Top Update Bar (user chooses Update or Later) -->
+  <div id="update-banner" class="update-banner hidden" role="status">
+    <div class="update-banner-text">
+      <strong id="update-banner-title">Update available</strong>
+      <span id="update-banner-notes">Optional update — stay on this version or refresh now.</span>
+    </div>
+    <div class="update-banner-actions">
+      <button id="update-later-btn" type="button" class="btn btn-secondary btn-sm">Later</button>
+      <button id="update-apply-btn" type="button" class="btn btn-primary btn-sm">Update</button>
+    </div>
+  </div>
+
+  <div id="drop-overlay" class="drop-overlay hidden">
+    <div class="drop-overlay-card">
+      <div class="drop-icon">⬆️</div>
+      <h2>Drop files for NEURON AI</h2>
+      <p>Images, PDF, Word, Excel/CSV, Text &amp; Code</p>
+    </div>
+  </div>
+
+  <!-- Login / Sign Up Modal Popup (ChatGPT-style) -->
+  <div id="auth-screen" class="auth-screen hidden" role="dialog" aria-modal="true" aria-labelledby="auth-title">
+    <div class="auth-card">
+      <button id="auth-close-btn" type="button" class="auth-close-btn" aria-label="Close">✕</button>
+
+      <h2 id="auth-title">Log in or sign up</h2>
+      <p id="auth-subtitle" class="auth-sub">You'll get smarter responses and can upload files, images, and more.</p>
+
+      <div id="oauth-section" class="oauth-section">
+        <button type="button" class="oauth-pill-btn" data-oauth="google">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M21.35 11.1h-9.18v2.73h5.51c-.24 1.28-.96 2.36-2.04 3.09v2.56h3.3c1.93-1.78 3.04-4.4 3.04-7.52 0-.62-.05-.9-.09-.86z"/><path d="M12.17 22c2.76 0 5.08-.91 6.77-2.48l-3.3-2.56c-.91.61-2.08.98-3.47.98-2.67 0-4.93-1.8-5.74-4.22H3.03v2.64A10.2 10.2 0 0 0 12.17 22z"/><path d="M6.43 13.72a6.12 6.12 0 0 1 0-3.9V7.18H3.03a10.2 10.2 0 0 0 0 9.18l3.4-2.64z"/><path d="M12.17 5.6c1.5 0 2.85.52 3.91 1.53l2.93-2.93C17.24 2.55 14.93 1.55 12.17 1.55A10.2 10.2 0 0 0 3.03 7.18l3.4 2.64c.81-2.42 3.07-4.22 5.74-4.22z"/></svg>
+          <span>Continue with Google</span>
+        </button>
+        <button type="button" class="oauth-pill-btn" data-oauth="github">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M12 2C6.48 2 2 6.58 2 12.23c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.06 1.53 1.06.9 1.57 2.35 1.12 2.92.86.09-.67.35-1.12.63-1.38-2.22-.26-4.55-1.14-4.55-5.06 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.31.1-2.73 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.42.2 2.47.1 2.73.64.72 1.03 1.63 1.03 2.75 0 3.93-2.34 4.8-4.57 5.05.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.6.69.49A10.24 10.24 0 0 0 22 12.23C22 6.58 17.52 2 12 2z"/></svg>
+          <span>Continue with GitHub</span>
+        </button>
+        <button type="button" class="oauth-pill-btn" data-oauth="facebook">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><path d="M13.5 22v-8.2h2.76l.41-3.2H13.5V8.56c0-.93.26-1.56 1.59-1.56h1.7V4.14c-.3-.04-1.3-.14-2.47-.14-2.45 0-4.12 1.5-4.12 4.24v2.36H7.44v3.2h2.76V22h3.3z"/></svg>
+          <span>Continue with Facebook</span>
+        </button>
+        <button type="button" class="oauth-pill-btn" data-oauth="twitter">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z"/></svg>
+          <span>Continue with X</span>
+        </button>
+      </div>
+
+      <div class="oauth-divider"><span>OR</span></div>
+
+      <form id="auth-form" class="auth-form">
+        <div class="form-group">
+          <input id="auth-email" type="email" inputmode="email" class="auth-pill-input" placeholder="Email address" required autocomplete="email" aria-label="Email address" />
+        </div>
+        <div id="auth-code-group" class="form-group hidden">
+          <input id="auth-code" type="text" inputmode="numeric" maxlength="6" class="auth-pill-input auth-code-input" placeholder="6-digit code" autocomplete="one-time-code" aria-label="Verification code" />
+        </div>
+        <div id="auth-info" class="settings-feedback ok hidden"></div>
+        <div id="auth-error" class="settings-feedback err hidden"></div>
+        <button id="auth-submit-btn" type="submit" class="auth-continue-btn">Continue</button>
+        <div id="auth-code-links" class="auth-code-links hidden">
+          <button id="auth-resend-btn" type="button" class="auth-link-btn">Resend code</button>
+          <button id="auth-change-email-btn" type="button" class="auth-link-btn">Change email</button>
+        </div>
+      </form>
+
+      <p class="auth-legal">
+        By continuing, you agree to our <a href="/privacy">Privacy Policy</a>.
+      </p>
+    </div>
+  </div>
+
+  <!-- First-Time Name Onboarding Popup -->
+  <div id="name-onboard-modal" class="auth-screen hidden" role="dialog" aria-modal="true" aria-labelledby="onboard-title">
+    <div class="auth-card">
+      <h2 id="onboard-title">What should I call you?</h2>
+      <p class="auth-sub">I'll greet you by your name every time we start a new chat.</p>
+      <form id="name-onboard-form" class="auth-form">
+        <div class="form-group">
+          <input id="onboard-name-input" type="text" maxlength="50" class="auth-pill-input" placeholder="Your name (e.g. Karan)" required autocomplete="name" aria-label="Your name" />
+        </div>
+        <div id="onboard-error" class="settings-feedback err hidden"></div>
+        <button id="onboard-submit-btn" type="submit" class="auth-continue-btn">Continue</button>
+      </form>
+    </div>
+  </div>
+
+  <div class="app-shell">
+    <!-- Mobile Drawer Backdrop -->
+    <div id="mobile-backdrop" class="mobile-backdrop hidden" aria-hidden="true"></div>
+
+    <!-- Minimal Sidebar (Slide-out Drawer on Mobile) -->
+    <aside id="sidebar" class="sidebar">
+      <div class="brand">
+        <div class="logo-mark" aria-hidden="true">
+          <img src="/static/icon.svg?v=47" alt="" width="32" height="32" style="display:block;width:100%;height:100%;border-radius:8px;" />
+        </div>
+        <div class="brand-name">NEURON <span>AI</span></div>
+        <button id="mobile-drawer-close" class="icon-btn ghost-btn mobile-only" type="button" aria-label="Close menu" style="margin-left:auto;">✕</button>
+      </div>
+
+      <button id="new-chat-btn" class="btn btn-primary full-width authed-only">
+        <span>＋</span> New Chat
+      </button>
+
+      <button id="open-personal-space-btn" type="button" class="personal-space-nav-btn authed-only">
+        <span>◌</span> Personal Space
+      </button>
+
+      <div class="mobile-drawer-tools mobile-only authed-only">
+        <button id="m-open-files-btn" type="button" class="drawer-tool-btn">Files</button>
+        <button id="m-share-chat-btn" type="button" class="drawer-tool-btn">Share</button>
+        <button id="m-export-pdf-btn" type="button" class="drawer-tool-btn">PDF</button>
+        <button id="m-clear-chat-btn" type="button" class="drawer-tool-btn">Clear</button>
+      </div>
+
+      <div class="sidebar-history authed-only">
+        <div class="section-head">
+          <span class="section-label">Chats</span>
+          <span id="chats-count" class="section-count">0</span>
+        </div>
+        <input id="chat-search-input" type="search" class="chat-search" placeholder="Search chats..." aria-label="Search chats" />
+        <div id="folder-pills" class="folder-pills" role="group" aria-label="Chat folders">
+          <button type="button" class="folder-pill active" data-folder="">All</button>
+          <button type="button" class="folder-pill" data-folder="study">Study</button>
+          <button type="button" class="folder-pill" data-folder="coding">Coding</button>
+          <button type="button" class="folder-pill" data-folder="personal">Personal</button>
+          <button type="button" class="folder-pill" data-folder="work">Work</button>
+        </div>
+        <div id="chat-history-list" class="chat-history-list">
+          <div class="empty-history">No chats yet</div>
+        </div>
+      </div>
+
+      <div class="sidebar-guest-nav guest-only hidden">
+        <button id="guest-new-chat-btn" type="button" class="sidebar-nav-item"><span>＋</span> New chat</button>
+        <button id="guest-personal-space-btn" type="button" class="sidebar-nav-item"><span>◌</span> Personal Space</button>
+        <button id="guest-images-btn" type="button" class="sidebar-nav-item"><span>◻</span> Images</button>
+        <button id="guest-settings-btn" type="button" class="sidebar-nav-item"><span>⚙</span> Settings</button>
+      </div>
+
+      <div class="sidebar-guest-promo guest-only hidden">
+        <strong>Get responses tailored to you</strong>
+        <p>Log in to get answers based on saved chats, plus create images and upload files.</p>
+        <button id="sidebar-login-btn" type="button" class="pill-btn pill-dark full-width">Log in</button>
+      </div>
+
+      <div class="user-card authed-only" id="user-card">
+        <span id="user-avatar" class="user-avatar">K</span>
+        <div class="user-meta">
+          <div id="user-display-name" class="user-name">User</div>
+          <div id="user-role-badge" class="user-role">User</div>
+        </div>
+        <button id="logout-btn" class="icon-btn ghost-btn" title="Log out">⎋</button>
+      </div>
+
+      <div class="sidebar-footer authed-only">
+        <button id="settings-btn" class="btn btn-secondary" style="flex:1;" title="All settings, files, memory & API keys">
+          ⚙ Settings
+        </button>
+        <button id="theme-btn" class="icon-btn" title="Toggle theme">◐</button>
+      </div>
+    </aside>
+
+    <!-- Ultra-Clean Main Chat Area -->
+    <main id="main-panel" class="main-panel home-empty">
+      <header class="topbar">
+        <div class="topbar-left">
+          <button id="mobile-menu-btn" class="icon-btn ghost-btn mobile-only" type="button" aria-label="Open menu">☰</button>
+          <span id="active-brain-pill" class="status-pill authed-only">NEURON AI</span>
+          <span id="attached-count-pill" class="status-pill muted hidden">0 files</span>
+        </div>
+        <div class="topbar-right">
+          <button id="topbar-login-btn" class="pill-btn pill-white guest-only hidden" type="button">Log in</button>
+          <button id="topbar-signup-btn" class="pill-btn pill-outline guest-only hidden" type="button">Sign up for free</button>
+          <button id="lock-chat-btn" class="text-btn authed-only hidden" type="button" title="Lock this private chat">🔒 Lock</button>
+          <button id="share-chat-btn" class="text-btn desktop-only authed-only" type="button" title="Create read-only share link">Share</button>
+          <button id="export-md-btn" class="text-btn desktop-only authed-only" title="Export chat as Markdown">Export MD</button>
+          <button id="export-pdf-btn" class="text-btn desktop-only authed-only" title="Export chat as PDF">Export PDF</button>
+          <button id="open-files-btn" class="text-btn desktop-only authed-only">Files</button>
+          <button id="clear-chat-btn" class="text-btn danger-hover desktop-only authed-only">Clear</button>
+          <button id="mobile-new-chat-btn" class="icon-btn ghost-btn mobile-only authed-only" type="button" aria-label="New chat">＋</button>
+        </div>
+      </header>
+
+      <div id="announce-banner" class="announce-banner hidden" role="status">
+        <span id="announce-banner-text"></span>
+        <button id="announce-close-btn" type="button" aria-label="Dismiss">✕</button>
+      </div>
+
+      <div id="reminder-toast" class="reminder-toast hidden">
+        <span id="reminder-toast-text">⏰ Reminder</span>
+        <button id="reminder-toast-close" class="btn btn-primary btn-sm">Done</button>
+      </div>
+
+      <div id="setup-banner" class="setup-banner hidden">
+        <span>Add your Gemini API key in <strong>Settings → API Keys</strong> to start chatting.</span>
+        <button id="banner-settings-btn" class="btn btn-primary btn-sm">Open Settings</button>
+      </div>
+
+      <div id="chat-scroll" class="chat-scroll">
+        <div id="welcome-view" class="welcome-view">
+          <h1>Where should we begin?</h1>
+        </div>
+
+        <div id="messages-list" class="messages-list hidden"></div>
+      </div>
+
+      <!-- Spacious Minimal Composer -->
+      <div class="composer-wrap">
+        <div id="upload-status" class="upload-toast hidden"></div>
+
+        <!-- Slash Command Palette (shown when typing /) -->
+        <div id="slash-menu" class="slash-menu hidden" role="menu"></div>
+
+        <!-- Compact Create Popover (hidden until ✨ clicked) -->
+        <div id="create-menu" class="create-menu hidden" role="menu">
+          <button type="button" class="create-pill" data-create="image">🖼️ Create Image</button>
+          <button type="button" class="create-pill" data-create="chart">📈 Create Chart</button>
+          <button type="button" class="create-pill" data-create="pdf">📕 Create PDF</button>
+          <button type="button" class="create-pill" data-create="xlsx">📊 Create Excel</button>
+          <button type="button" class="create-pill" data-create="pptx">📽️ Create PPT</button>
+          <button type="button" class="create-pill" data-create="docx">📘 Create Word</button>
+          <button type="button" class="create-pill study-preset" data-study="quiz">🎓 Quiz Me</button>
+          <button type="button" class="create-pill study-preset" data-study="flashcards">🃏 Flashcards</button>
+          <button type="button" class="create-pill study-preset" data-study="notes">📝 Short Notes</button>
+        </div>
+
+        <div class="composer-box">
+          <div id="attached-chips" class="attached-chips hidden"></div>
+          <div class="composer-row">
+            <input id="file-input" type="file" multiple hidden accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.pdf,.docx,.xlsx,.xlsm,.csv,.tsv,.txt,.md,.json,.log,.py,.js,.ts,.jsx,.tsx,.html,.css,.xml,.yaml,.yml,.ini,.cfg,.sql,.sh" />
+            <button id="attach-btn" class="icon-btn ghost-btn" title="Attach file (or Ctrl+V screenshot)">＋</button>
+            <button id="create-menu-btn" class="icon-btn ghost-btn" title="Create Image / Chart / PDF / Excel / PPT / Word">✨</button>
+            <textarea
+              id="chat-input"
+              rows="1"
+              placeholder="Ask NEURON AI"
+            ></textarea>
+            <button id="mic-btn" class="icon-btn ghost-btn" title="Voice input">🎤</button>
+            <button id="voice-call-btn" class="icon-btn ghost-btn voice-wave-btn" title="Live Voice Call Mode (hands-free)">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true"><rect x="4" y="9" width="2.2" height="6" rx="1.1"/><rect x="8.3" y="5" width="2.2" height="14" rx="1.1"/><rect x="12.6" y="7" width="2.2" height="10" rx="1.1"/><rect x="16.9" y="10" width="2.2" height="4" rx="1.1"/></svg>
+            </button>
+            <button id="stop-btn" class="stop-btn hidden" title="Stop generating">⏹</button>
+            <button id="send-btn" class="send-btn" title="Send">
+              <span>➤</span>
+            </button>
+          </div>
+        </div>
+
+        <div id="home-quick-chip" class="home-quick-chip">
+          <button id="what-can-you-do-btn" type="button" class="pill-btn pill-outline">What can you do?</button>
+        </div>
+      </div>
+      <div id="guest-footer" class="guest-footer guest-only hidden">
+        <span id="guest-quota-pill" class="guest-quota-pill">4 free messages left</span>
+        <span class="guest-disclaimer">NEURON AI can make mistakes. By continuing, you agree to our <a href="/privacy">Privacy Policy</a>.</span>
+      </div>
+    </main>
+  </div>
+
+  <!-- Separate Full-Screen Personal Space Window (Password Protected · Own Left Sidebar) -->
+  <div id="personal-space-panel" class="ps-window hidden" role="application" aria-label="Personal Space">
+    <div id="ps-mobile-backdrop" class="mobile-backdrop hidden" aria-hidden="true"></div>
+
+    <aside id="ps-sidebar" class="ps-sidebar">
+      <div class="brand">
+        <div class="logo-mark ps-logo-mark" aria-hidden="true">◌</div>
+        <div class="brand-name">PERSONAL <span>SPACE</span></div>
+        <button id="ps-drawer-close" class="icon-btn ghost-btn mobile-only" type="button" aria-label="Close menu" style="margin-left:auto;">✕</button>
+      </div>
+
+      <button id="ps-new-char-btn" class="btn btn-primary full-width" type="button">
+        <span>＋</span> New Character
+      </button>
+
+      <div class="sidebar-history">
+        <div class="section-head">
+          <span class="section-label">Roleplay Chats</span>
+          <span id="ps-chats-count" class="section-count">0</span>
+        </div>
+        <input id="ps-chat-search" type="search" class="chat-search" placeholder="Search roleplay chats..." aria-label="Search roleplay chats" />
+        <div id="ps-sidebar-list" class="chat-history-list">
+          <div class="empty-history">No roleplay chats yet</div>
+        </div>
+      </div>
+
+      <div class="ps-sidebar-footer">
+        <button id="ps-back-chat-btn" class="btn btn-secondary" style="flex:1;" type="button">← NEURON AI</button>
+        <button id="ps-lock-exit-btn" class="icon-btn" type="button" title="Lock &amp; Exit Personal Space">🔒</button>
+      </div>
+    </aside>
+
+    <section class="ps-main">
+      <canvas id="ps-starfield-canvas" class="ps-starfield-canvas" aria-hidden="true"></canvas>
+      <header class="topbar personal-topbar">
+        <div class="topbar-left">
+          <button id="ps-mobile-menu-btn" class="icon-btn ghost-btn mobile-only" type="button" aria-label="Open menu">☰</button>
+          <span id="ps-active-title" class="status-pill">Personal Space</span>
+        </div>
+        <div class="topbar-right">
+          <button id="ps-switch-char-btn" class="text-btn hidden" type="button">All Characters</button>
+          <button id="ps-clear-btn" class="text-btn danger-hover hidden" type="button">Clear</button>
+        </div>
+      </header>
+
+      <!-- Character Picker -->
+      <div id="ps-picker-view" class="ps-picker-view">
+        <div class="ps-hero">
+          <h2>Personal Space</h2>
+          <p>Create your own companion to talk, share feelings, and unwind. Text-only · unlimited · strictly safe &amp; respectful.</p>
+        </div>
+        <div id="ps-char-grid" class="ps-char-grid"></div>
+      </div>
+
+      <!-- WhatsApp-style Text-Only Chat View -->
+      <div id="ps-chat-view" class="ps-chat-view hidden">
+        <div id="ps-messages-scroll" class="ps-messages-scroll">
+          <div id="ps-messages-list" class="ps-messages-list"></div>
+          <div id="ps-typing-row" class="ps-msg-group assistant hidden">
+            <div class="ps-bubble ps-typing-bubble">
+              <div class="typing-dots"><span></span><span></span><span></span></div>
+            </div>
+          </div>
+        </div>
+        <form id="ps-composer-form" class="ps-composer-wrap">
+          <div class="ps-composer-box">
+            <input id="ps-chat-input" type="text" maxlength="2000" placeholder="Say anything..." autocomplete="off" />
+            <button id="ps-send-btn" type="submit" class="send-btn" title="Send"><span>➤</span></button>
+          </div>
+          <div class="ps-hint">Short, human-style replies · Strictly safe &amp; respectful · No images or files</div>
+        </form>
+      </div>
+    </section>
+  </div>
+
+  <!-- Personal Space Password Gate Modal -->
+  <div id="ps-password-modal" class="auth-screen hidden" role="dialog" aria-modal="true" aria-labelledby="ps-pw-title">
+    <div class="auth-card">
+      <button id="ps-pw-close-btn" type="button" class="auth-close-btn" aria-label="Close">✕</button>
+      <h2 id="ps-pw-title">Enter Personal Space Password</h2>
+      <p id="ps-pw-sub" class="auth-sub">Your roleplay chats stay private behind your password.</p>
+      <form id="ps-pw-form" class="auth-form">
+        <div class="form-group">
+          <input id="ps-pw-input" type="password" maxlength="32" class="auth-pill-input" placeholder="Password (4–16 chars)" required autocomplete="current-password" aria-label="Personal Space password" />
+        </div>
+        <div id="ps-pw-error" class="settings-feedback err hidden"></div>
+        <button id="ps-pw-submit-btn" type="submit" class="auth-continue-btn">Unlock</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Create Your Own Character Modal -->
+  <div id="create-char-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="create-char-title">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="create-char-title">Create Your Character</h2>
+        <button class="icon-btn ghost-btn" data-close="create-char-modal">✕</button>
+      </div>
+      <form id="create-char-form" class="modal-body" style="gap:12px;">
+        <div class="form-group">
+          <label for="ps-char-name">Name</label>
+          <input id="ps-char-name" type="text" maxlength="40" class="input-text" placeholder="e.g. Riya, Rohan, Sam" required />
+        </div>
+        <div class="prefs-grid">
+          <div class="form-group">
+            <label for="ps-char-gender">Gender</label>
+            <select id="ps-char-gender" class="input-select">
+              <option value="Female">Female</option>
+              <option value="Male">Male</option>
+              <option value="Neutral">Neutral</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="ps-char-lang">Language</label>
+            <select id="ps-char-lang" class="input-select">
+              <option value="hinglish">Hinglish</option>
+              <option value="en">English</option>
+              <option value="hi">Hindi</option>
+              <option value="bn">Bengali</option>
+              <option value="ta">Tamil</option>
+              <option value="te">Telugu</option>
+              <option value="mr">Marathi</option>
+              <option value="gu">Gujarati</option>
+              <option value="pa">Punjabi</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="ps-char-relation">Role / Relationship</label>
+          <input id="ps-char-relation" type="text" maxlength="50" class="input-text" placeholder="e.g. Childhood Best Friend, Caring Partner, Calm Mentor" required />
+        </div>
+        <div class="form-group">
+          <label for="ps-char-tone">Tone / Vibe</label>
+          <input id="ps-char-tone" type="text" maxlength="80" class="input-text" placeholder="e.g. Sweet, funny, soft-spoken, always supportive" />
+        </div>
+        <div class="form-group">
+          <label for="ps-char-backstory">How should they talk? (optional)</label>
+          <textarea id="ps-char-backstory" rows="3" maxlength="600" class="input-text" placeholder="e.g. Talks like a close college friend who checks in on my day and makes me laugh..."></textarea>
+        </div>
+        <div id="ps-char-error" class="settings-feedback err hidden"></div>
+        <div class="pane-foot">
+          <button id="ps-char-save-btn" type="submit" class="btn btn-primary full-width">Create Character</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Full-Page Settings View -->
+  <div id="settings-modal" class="modal modal-fullpage hidden" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+    <div class="modal-card modal-settings">
+      <div class="modal-head settings-topbar">
+        <div class="settings-topbar-left">
+          <button id="settings-back-btn" type="button" class="icon-btn ghost-btn" aria-label="Back">←</button>
+          <h2 id="settings-title">Settings</h2>
+        </div>
+        <div class="settings-search-wrap">
+          <input id="settings-search-input" type="search" class="chat-search" placeholder="Search settings…" aria-label="Search settings" />
+        </div>
+        <button class="icon-btn ghost-btn" data-close="settings-modal" aria-label="Close Settings">✕</button>
+      </div>
+
+      <div class="settings-layout">
+        <nav class="tabs-bar settings-nav" role="tablist" aria-label="Settings sections">
+          <button type="button" class="tab-btn active" data-tab="tab-prefs"><span>General</span><span class="nav-arrow">›</span></button>
+          <button type="button" class="tab-btn" data-tab="tab-account"><span>Account &amp; Security</span><span class="nav-arrow">›</span></button>
+          <button type="button" class="tab-btn" data-tab="tab-data"><span>Data &amp; Files</span><span class="nav-arrow">›</span></button>
+          <button type="button" class="tab-btn admin-only" data-tab="tab-keys"><span>API Keys</span><span class="nav-arrow">›</span></button>
+          <button type="button" class="tab-btn admin-only" data-tab="tab-admin"><span>Admin</span><span class="nav-arrow">›</span></button>
+        </nav>
+
+        <div class="modal-body settings-content">
+        <!-- Tab 1: General (Spacious Grouped Cards) -->
+        <div id="tab-prefs" class="tab-pane active">
+          <div class="settings-group" data-search="brain model speed fast deep think language india personality vibe romantic friendly mode">
+            <div class="settings-group-title">AI &amp; Style</div>
+            <div class="prefs-grid">
+              <div class="form-group">
+                <label for="provider-select">Active Brain</label>
+                <select id="provider-select" class="input-select">
+                  <option value="gemini">Google Gemini (Recommended)</option>
+                  <option value="ollama">Ollama (100% Offline)</option>
+                  <option value="openai_compat">NVIDIA / OpenRouter / Groq</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="model-select">Model</label>
+                <div class="model-row">
+                  <select id="model-select" class="input-select">
+                    <option value="auto">Auto (Best available)</option>
+                  </select>
+                  <button id="refresh-models-btn" class="icon-btn" title="Refresh models">↻</button>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label>Response Speed</label>
+                <div class="speed-toggle" role="group">
+                  <button type="button" class="speed-btn active" data-speed="fast">⚡ Fast (&lt;3s)</button>
+                  <button type="button" class="speed-btn" data-speed="smart">🧠 Deep Think</button>
+                </div>
+              </div>
+
+              <div class="form-group">
+                <label for="language-select">Reply Language</label>
+                <select id="language-select" class="input-select">
+                  <option value="en">English</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="personality-select">Personality / Vibe</label>
+                <select id="personality-select" class="input-select">
+                  <option value="friendly">😊 Normal / Super Friendly</option>
+                  <option value="romantic">💕 Romantic &amp; Intimate</option>
+                  <option value="professional">🎯 Professional &amp; Polished</option>
+                  <option value="concise">⚡ Friendly &amp; Super Short</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label for="mode-select">Assistant Mode</label>
+                <select id="mode-select" class="input-select">
+                  <option value="general">🌟 General Assistant</option>
+                  <option value="coder">💻 Coding Tutor &amp; Debugger</option>
+                  <option value="study">📚 Study Buddy &amp; Exam Coach</option>
+                  <option value="writer">✍️ Writer &amp; Editor</option>
+                  <option value="translator">🌐 Accurate Translator</option>
+                  <option value="interview">🎤 Interview &amp; Career Coach</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-group" data-search="voice speak audio web search tavily internet">
+            <div class="settings-group-title">Voice &amp; Web</div>
+            <div class="toggles-stack">
+              <label class="web-toggle">
+                <input type="checkbox" id="auto-speak-toggle" />
+                <span>🔊 Auto-speak replies (Indian Female Voice)</span>
+              </label>
+              <label class="web-toggle">
+                <input type="checkbox" id="web-search-toggle" />
+                <span id="web-search-label">🌐 Smart Web Search (Tavily)</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="settings-group" data-search="app version update what's new install check updates">
+            <div class="settings-group-title">App &amp; Updates</div>
+            <div class="chat-lock-row app-update-card">
+              <div>
+                <strong id="app-version-label">NEURON AI App</strong>
+                <div id="app-update-status" class="field-help">Auto-updates enabled via server sync.</div>
+              </div>
+              <div class="row-actions">
+                <button id="settings-update-now-btn" type="button" class="btn btn-primary btn-sm hidden">Update Now</button>
+                <button id="whats-new-open-btn" type="button" class="btn btn-secondary btn-sm">What's New</button>
+                <button id="install-app-btn" type="button" class="btn btn-primary btn-sm hidden">Install App</button>
+                <button id="check-update-btn" type="button" class="btn btn-secondary btn-sm">Check Updates</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: Account & Security -->
+        <div id="tab-account" class="tab-pane">
+          <div id="privacy-badge" class="privacy-badge cloud">
+            <span class="dot"></span>
+            <span id="privacy-text">Cloud API · Don't upload secrets on free tier</span>
+          </div>
+
+          <div class="settings-group" data-search="pin lock private chat fingerprint biometric security">
+            <div class="settings-group-title">Private Chat Lock</div>
+            <div class="chat-lock-row">
+              <div>
+                <strong>🔒 Lock PIN &amp; Fingerprint</strong>
+                <div id="chat-lock-status-text" class="field-help">No PIN set yet. Lock any chat so others on this account can't read it.</div>
+              </div>
+              <div class="row-actions">
+                <button id="biometric-enable-btn" type="button" class="btn btn-secondary btn-sm hidden">Fingerprint</button>
+                <button id="chat-lock-pin-btn" type="button" class="btn btn-secondary btn-sm">Set PIN</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="settings-group admin-only" data-search="gemini api key personal byok quota">
+            <div class="settings-group-title">Personal API Key (Admin Only)</div>
+            <div class="form-group byok-card">
+              <label for="user-gemini-key-input">Your Gemini API Key <span id="user-key-preview" class="key-preview"></span></label>
+              <div class="model-row">
+                <input id="user-gemini-key-input" type="password" class="input-text" placeholder="Optional: AQ.… (Admin override)" autocomplete="off" />
+                <button id="user-key-save-btn" type="button" class="btn btn-primary btn-sm">Save</button>
+                <button id="user-key-clear-btn" type="button" class="btn btn-secondary btn-sm hidden">Clear</button>
+              </div>
+              <div class="field-help">Admin only — stored encrypted for your account.</div>
+              <div id="user-key-feedback" class="settings-feedback hidden"></div>
+            </div>
+          </div>
+
+          <div class="settings-group" data-search="privacy policy delete account data remove">
+            <div class="settings-group-title">Privacy &amp; Data</div>
+            <div class="chat-lock-row">
+              <div>
+                <strong>Account Deletion</strong>
+                <div class="field-help"><a href="/privacy" style="color:var(--text);">Privacy Policy</a> · Permanently remove your account &amp; all data.</div>
+              </div>
+              <button id="delete-account-open-btn" type="button" class="btn btn-danger btn-sm">Delete Account</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Data (Saved, Files, Memory, Reminders) -->
+        <div id="tab-data" class="tab-pane">
+          <div class="subtab-bar" role="tablist">
+            <button type="button" class="subtab-btn active" data-subtab="sub-saved">Saved</button>
+            <button type="button" class="subtab-btn" data-subtab="sub-files">Files</button>
+            <button type="button" class="subtab-btn" data-subtab="sub-memory">Memory</button>
+            <button type="button" class="subtab-btn" data-subtab="sub-reminders">Reminders</button>
+          </div>
+
+          <div id="sub-saved" class="subtab-pane active">
+            <div class="file-hint">Messages you starred (★ Save) are stored encrypted for quick reference anytime.</div>
+            <div id="saved-list" class="mem-list" style="max-height:420px;">
+              <div class="empty-history">No saved messages yet. Tap ★ Save on any reply!</div>
+            </div>
+          </div>
+
+          <div id="sub-files" class="subtab-pane">
+            <div class="section-head">
+              <span class="file-hint">Checked files are attached to your next question.</span>
+              <button id="sidebar-upload-btn" class="btn btn-primary btn-sm">＋ Upload File</button>
+            </div>
+            <div id="file-list" class="file-list modal-file-list">
+              <div class="empty-files">No files uploaded yet.<br />Drag &amp; drop PDF, Excel, Word, Images, or Text anywhere.</div>
+            </div>
+          </div>
+
+          <div id="sub-memory" class="subtab-pane">
+            <div class="form-group">
+              <label for="mem-creator">Creator / Builder Name</label>
+              <input id="mem-creator" type="text" class="input-text" placeholder="Karan Kumar" />
+              <div class="field-help">NEURON AI proudly credits this creator whenever asked who built it.</div>
+            </div>
+
+            <div class="form-group">
+              <label for="mem-new-input">Remember something about you</label>
+              <div class="model-row">
+                <input id="mem-new-input" type="text" class="input-text" placeholder="e.g. I prefer Hinglish explanations" />
+                <button id="mem-add-btn" type="button" class="btn btn-primary btn-sm">Add</button>
+              </div>
+            </div>
+
+            <div id="mem-list" class="mem-list"></div>
+            <div id="mem-feedback" class="settings-feedback hidden"></div>
+            <div class="pane-foot">
+              <button id="save-memory-btn" class="btn btn-primary btn-sm">Save Memory</button>
+            </div>
+          </div>
+
+          <div id="sub-reminders" class="subtab-pane">
+            <div class="form-group">
+              <label for="rem-text-input">New Reminder (or type "remind me in 10 minutes to ..." in chat)</label>
+              <input id="rem-text-input" type="text" class="input-text" placeholder="e.g. Revise DBMS notes" />
+              <div class="model-row">
+                <input id="rem-time-input" type="datetime-local" class="input-text" />
+                <button id="rem-add-btn" type="button" class="btn btn-primary btn-sm">Add</button>
+              </div>
+            </div>
+            <div id="rem-list" class="mem-list"></div>
+          </div>
+        </div>
+
+        <!-- Tab 4: API Keys & Voice -->
+        <div id="tab-keys" class="tab-pane">
+          <p class="modal-note">
+            Saved privately inside your local <code>.env</code> file on this laptop.
+          </p>
+
+          <div class="form-group">
+            <label for="cfg-gemini-key">Google Gemini API Key <span id="cfg-gemini-preview" class="key-preview"></span></label>
+            <input id="cfg-gemini-key" type="password" class="input-text" placeholder="AQ.… or AIza… (leave blank to keep existing)" autocomplete="off" />
+            <input id="cfg-gemini-model" type="text" class="input-text" placeholder="auto" />
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-tavily-key">Tavily Web Search Key <span id="cfg-tavily-preview" class="key-preview"></span></label>
+            <input id="cfg-tavily-key" type="password" class="input-text" placeholder="tvly-… (leave blank to keep existing)" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-cf-account">Cloudflare Workers AI (FREE FLUX Images) <span id="cfg-cf-preview" class="key-preview"></span></label>
+            <input id="cfg-cf-account" type="text" class="input-text" placeholder="Account ID" autocomplete="off" />
+            <input id="cfg-cf-token" type="password" class="input-text" placeholder="API Token (leave blank to keep existing)" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-sarvam-key">Sarvam AI Voice (Indian Female Emotion) <span id="cfg-sarvam-preview" class="key-preview"></span></label>
+            <input id="cfg-sarvam-key" type="password" class="input-text" placeholder="Sarvam API key (leave blank to keep existing)" autocomplete="off" />
+            <select id="cfg-sarvam-speaker" class="input-select">
+              <option value="simran_hi_latenight">Simran · Late-Night Intimate &amp; Soft (Hindi/Hinglish) ★</option>
+              <option value="sanchita_hi_romantic">Sanchita · Romantic &amp; Breathy (Hindi/Hinglish)</option>
+              <option value="simran_enhi_companion">Simran · Hinglish Companion (Soft)</option>
+              <option value="suman_hi_companion">Suman · Sweet, Breathy &amp; High (Companion)</option>
+              <option value="ishita_enhi_companion">Ishita · Warm Hinglish Companion</option>
+              <option value="sanchita_enhi_companion">Sanchita · Hinglish Companion</option>
+              <option value="shalini_enhi_companion">Shalini · Expressive Hinglish Companion</option>
+              <option value="roopa_hi_companion">Roopa · Warm Hindi Companion</option>
+              <option value="ritu_en_latenight">Ritu · Late-Night Soft (Indian English)</option>
+              <option value="neha_en_latenight">Neha · Late-Night Soft (Indian English)</option>
+              <option value="simran_en_therapist">Simran · Calm &amp; Soothing (Indian English)</option>
+            </select>
+            <select id="cfg-sarvam-pace" class="input-select">
+              <option value="0.85">Voice Pace: Extra Soft &amp; Slow (0.85x · Whispery)</option>
+              <option value="0.90">Voice Pace: Calm &amp; Intimate (0.90x)</option>
+              <option value="1.00">Voice Pace: Natural Speed (1.00x)</option>
+            </select>
+          </div>
+
+          <hr class="divider" />
+
+          <div class="form-group">
+            <label for="cfg-ollama-url">Ollama (100% Offline Local Mode)</label>
+            <input id="cfg-ollama-url" type="text" class="input-text" placeholder="http://localhost:11434" />
+            <input id="cfg-ollama-model" type="text" class="input-text" placeholder="e.g. qwen2.5:3b" />
+          </div>
+
+          <div class="form-group">
+            <label>OpenAI-Compatible (NVIDIA / OpenRouter / Groq) <span id="cfg-compat-preview" class="key-preview"></span></label>
+            <div class="preset-row">
+              <button type="button" class="btn btn-secondary btn-sm preset-btn" data-url="https://integrate.api.nvidia.com/v1">NVIDIA NIM</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-btn" data-url="https://openrouter.ai/api/v1">OpenRouter</button>
+              <button type="button" class="btn btn-secondary btn-sm preset-btn" data-url="https://api.groq.com/openai/v1">Groq</button>
+            </div>
+            <input id="cfg-compat-url" type="text" class="input-text" placeholder="Base URL" />
+            <input id="cfg-compat-key" type="password" class="input-text" placeholder="API Key (leave blank to keep existing)" autocomplete="off" />
+            <input id="cfg-compat-model" type="text" class="input-text" placeholder="Model ID" />
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-groq-key">Groq Fast Fallback Key (Personal Space &amp; Backup) <span id="cfg-groq-preview" class="key-preview"></span></label>
+            <input id="cfg-groq-key" type="password" class="input-text" placeholder="gsk_... (leave blank to keep existing)" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label for="cfg-admin-email">Admin Email (Auto-Admin on Verified Sign-In)</label>
+            <input id="cfg-admin-email" type="email" class="input-text" placeholder="karank55509@gmail.com" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label>Google Sign-In OAuth <span id="cfg-google-preview" class="key-preview"></span></label>
+            <input id="cfg-google-id" type="text" class="input-text" placeholder="GOOGLE_CLIENT_ID" autocomplete="off" />
+            <input id="cfg-google-secret" type="password" class="input-text" placeholder="GOOGLE_CLIENT_SECRET (leave blank to keep)" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label>GitHub Sign-In OAuth <span id="cfg-github-preview" class="key-preview"></span></label>
+            <input id="cfg-github-id" type="text" class="input-text" placeholder="GITHUB_CLIENT_ID" autocomplete="off" />
+            <input id="cfg-github-secret" type="password" class="input-text" placeholder="GITHUB_CLIENT_SECRET (leave blank to keep)" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label>Facebook Sign-In OAuth <span id="cfg-facebook-preview" class="key-preview"></span></label>
+            <input id="cfg-facebook-id" type="text" class="input-text" placeholder="FACEBOOK_APP_ID" autocomplete="off" />
+            <input id="cfg-facebook-secret" type="password" class="input-text" placeholder="FACEBOOK_APP_SECRET (leave blank to keep)" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label>X (Twitter) Sign-In OAuth 2.0 <span id="cfg-twitter-preview" class="key-preview"></span></label>
+            <input id="cfg-twitter-id" type="text" class="input-text" placeholder="TWITTER_CLIENT_ID" autocomplete="off" />
+            <input id="cfg-twitter-secret" type="password" class="input-text" placeholder="TWITTER_CLIENT_SECRET (leave blank to keep)" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label>Email OTP — Resend API (Free) <span id="cfg-resend-preview" class="key-preview"></span></label>
+            <input id="cfg-resend-key" type="password" class="input-text" placeholder="RESEND_API_KEY (leave blank to keep)" autocomplete="off" />
+            <input id="cfg-email-from" type="text" class="input-text" placeholder="EMAIL_FROM (optional, e.g. NEURON AI <login@domain.com>)" autocomplete="off" />
+          </div>
+
+          <div class="form-group">
+            <label>Email OTP — Gmail / SMTP App Password <span id="cfg-smtp-preview" class="key-preview"></span></label>
+            <input id="cfg-smtp-user" type="email" class="input-text" placeholder="SMTP_USER (your Gmail address)" autocomplete="off" />
+            <input id="cfg-smtp-pass" type="password" class="input-text" placeholder="SMTP_PASS (16-digit App password, leave blank to keep)" autocomplete="off" />
+          </div>
+
+          <p class="modal-note" style="margin:0;">
+            <strong>Render Tip:</strong> Keys saved here apply immediately, and for permanent persistence across Render redeploys keep them mirrored in Render → Environment.
+          </p>
+
+          <div id="settings-feedback" class="settings-feedback hidden"></div>
+          <div class="pane-foot">
+            <button id="save-settings-btn" class="btn btn-primary btn-sm">Save API Keys</button>
+          </div>
+        </div>
+
+        <!-- Tab 5: Admin User Management & Encrypted Database -->
+        <div id="tab-admin" class="tab-pane">
+          <div class="db-card">
+            <div class="section-head">
+              <strong>📊 Usage Analytics (7 Days · IST)</strong>
+              <button id="admin-reset-all-limits-btn" type="button" class="btn btn-secondary btn-sm">↻ Reset All Limits</button>
+            </div>
+            <div id="admin-kpi-grid" class="db-counts-grid"></div>
+            <div id="admin-usage-chart" class="admin-usage-chart" aria-label="7-day message chart"></div>
+          </div>
+
+          <div id="admin-db-card" class="db-card">
+            <div class="section-head">
+              <strong>🔐 Encrypted SQLite Database</strong>
+              <div style="display:flex;gap:6px;align-items:center;">
+                <span class="cite-pill" id="db-size-pill">neuron.db</span>
+                <a href="/api/admin/db-backup" class="btn btn-primary btn-sm" style="text-decoration:none;">⬇ Backup DB</a>
+              </div>
+            </div>
+            <div id="db-security-info" class="field-help">Loading database status…</div>
+            <div id="db-counts-grid" class="db-counts-grid"></div>
+          </div>
+
+          <div class="admin-controls-row">
+            <label class="web-toggle" style="flex:1;margin:0;">
+              <input type="checkbox" id="admin-signup-toggle" checked />
+              <span>Allow Public Sign Up (uncheck for Invite-Only)</span>
+            </label>
+          </div>
+
+          <div class="db-card">
+            <div class="section-label">Announcement Banner (All Users)</div>
+            <input id="admin-announce-input" type="text" class="input-text" placeholder="e.g. New update live! Tap Update to enjoy faster voice." maxlength="300" />
+            <div class="model-row">
+              <button id="admin-announce-save-btn" type="button" class="btn btn-primary btn-sm">Publish</button>
+              <button id="admin-announce-clear-btn" type="button" class="btn btn-secondary btn-sm">Clear</button>
+            </div>
+          </div>
+
+          <div class="db-card">
+            <div class="section-label">Create User Directly</div>
+            <div class="prefs-grid">
+              <input id="admin-new-user" type="text" class="input-text" placeholder="username" autocomplete="off" />
+              <input id="admin-new-pass" type="password" class="input-text" placeholder="password (min 4 chars)" autocomplete="new-password" />
+            </div>
+            <div class="model-row">
+              <input id="admin-new-name" type="text" class="input-text" placeholder="Display name (optional)" />
+              <button id="admin-create-user-btn" type="button" class="btn btn-primary btn-sm">＋ Create</button>
+            </div>
+          </div>
+
+          <div class="section-head" style="margin-top:6px;">
+            <span class="file-hint">Registered Users (Set daily quota: 0 = unlimited)</span>
+            <button id="admin-refresh-btn" type="button" class="btn btn-secondary btn-sm">↻ Refresh</button>
+          </div>
+          <div id="admin-users-list" class="admin-users-list"></div>
+          <div id="admin-feedback" class="settings-feedback hidden"></div>
+
+          <div class="section-label" style="margin-top:6px;">Recent Security Audit Log</div>
+          <div id="admin-audit-list" class="audit-list"></div>
+        </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hands-Free Live Voice Call Overlay -->
+  <div id="voice-call-overlay" class="voice-call-overlay hidden" role="dialog" aria-modal="true">
+    <div class="voice-call-card">
+      <div class="voice-call-title">NEURON AI · Live Voice</div>
+      <div id="voice-orb" class="voice-orb idle">
+        <div class="voice-orb-core"></div>
+      </div>
+      <div id="voice-call-status" class="voice-call-status">Tap anywhere or speak…</div>
+      <div id="voice-call-transcript" class="voice-call-transcript"></div>
+      <div class="voice-call-actions">
+        <button id="voice-mute-btn" type="button" class="btn btn-secondary">🎤 Mute</button>
+        <button id="voice-end-btn" type="button" class="btn btn-danger">End Call</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Private Chat Lock PIN Modal -->
+  <div id="pin-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="pin-modal-title">
+    <div class="modal-backdrop" data-close="pin-modal"></div>
+    <div class="modal-card modal-pin">
+      <div class="modal-head">
+        <h2 id="pin-modal-title">🔒 Private Chat Lock</h2>
+        <button class="icon-btn ghost-btn" data-close="pin-modal">✕</button>
+      </div>
+      <form id="pin-form" class="modal-body">
+        <p id="pin-modal-sub" class="modal-note">Enter your PIN to continue.</p>
+        <div id="pin-current-group" class="form-group hidden">
+          <label for="pin-current-input">Current PIN</label>
+          <input id="pin-current-input" type="password" inputmode="numeric" class="input-text pin-input" placeholder="••••" autocomplete="off" />
+        </div>
+        <div class="form-group">
+          <label id="pin-main-label" for="pin-main-input">PIN</label>
+          <input id="pin-main-input" type="password" inputmode="numeric" class="input-text pin-input" placeholder="4–16 digits or chars" required autocomplete="off" />
+        </div>
+        <div id="pin-confirm-group" class="form-group hidden">
+          <label for="pin-confirm-input">Confirm PIN</label>
+          <input id="pin-confirm-input" type="password" inputmode="numeric" class="input-text pin-input" placeholder="Re-enter PIN" autocomplete="off" />
+        </div>
+        <div id="pin-error" class="settings-feedback err hidden"></div>
+        <div class="pane-foot" style="gap:8px;flex-wrap:wrap;">
+          <button id="pin-biometric-btn" type="button" class="btn btn-secondary btn-sm hidden">Fingerprint</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-close="pin-modal">Cancel</button>
+          <button id="pin-submit-btn" type="submit" class="btn btn-primary btn-sm">Confirm</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Delete My Account Confirmation Modal -->
+  <div id="delete-account-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="del-acc-title">
+    <div class="modal-backdrop" data-close="delete-account-modal"></div>
+    <div class="modal-card modal-pin">
+      <div class="modal-head">
+        <h2 id="del-acc-title">Delete My Account</h2>
+        <button class="icon-btn ghost-btn" data-close="delete-account-modal">✕</button>
+      </div>
+      <form id="delete-account-form" class="modal-body">
+        <p class="modal-note">This will permanently delete your account, all chats (including locked chats), memories, reminders, and files. This cannot be undone.</p>
+        <div class="form-group">
+          <label for="delete-account-password">Confirm with your password</label>
+          <input id="delete-account-password" type="password" class="input-text" placeholder="Enter your password" required autocomplete="current-password" />
+        </div>
+        <div id="delete-account-error" class="settings-feedback err hidden"></div>
+        <div class="pane-foot" style="gap:8px;">
+          <button type="button" class="btn btn-secondary btn-sm" data-close="delete-account-modal">Cancel</button>
+          <button id="delete-account-submit-btn" type="submit" class="btn btn-danger btn-sm">Delete Forever</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Confirm Delete Chat Modal -->
+  <div id="delete-chat-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="del-chat-title">
+    <div class="modal-backdrop" data-close="delete-chat-modal"></div>
+    <div class="modal-card modal-pin">
+      <div class="modal-head">
+        <h2 id="del-chat-title">Delete Chat?</h2>
+        <button class="icon-btn ghost-btn" data-close="delete-chat-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p id="delete-chat-msg" class="modal-note">Are you sure you want to permanently delete this chat? This cannot be undone.</p>
+        <div class="pane-foot" style="gap:8px;">
+          <button type="button" class="btn btn-secondary btn-sm" data-close="delete-chat-modal">Cancel</button>
+          <button id="delete-chat-confirm-btn" type="button" class="btn btn-danger btn-sm">Delete</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Automatic What's New Popup Modal (shown once per version to all users) -->
+  <div id="whats-new-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="whats-new-title">
+    <div class="modal-backdrop" data-close="whats-new-modal"></div>
+    <div class="modal-card modal-pin">
+      <div class="modal-head">
+        <h2 id="whats-new-title">✨ What's New</h2>
+        <button class="icon-btn ghost-btn" data-close="whats-new-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <ul id="whats-new-list" class="whats-new-list"></ul>
+        <div class="pane-foot">
+          <button id="whats-new-ok-btn" type="button" class="btn btn-primary full-width">Got it</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Preview Modal -->
+  <div id="preview-modal" class="modal hidden" role="dialog" aria-modal="true">
+    <div class="modal-backdrop" data-close="preview-modal"></div>
+    <div class="modal-card modal-wide">
+      <div class="modal-head">
+        <h2 id="preview-title">File Preview</h2>
+        <button class="icon-btn ghost-btn" data-close="preview-modal">✕</button>
+      </div>
+      <div id="preview-body" class="modal-body preview-body"></div>
+    </div>
+  </div>
+
+  <!-- Sandboxed Code Canvas Live Preview Modal -->
+  <div id="code-canvas-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="canvas-title">
+    <div class="modal-backdrop" data-close="code-canvas-modal"></div>
+    <div class="modal-card modal-canvas">
+      <div class="modal-head canvas-head">
+        <div class="canvas-title-wrap">
+          <h2 id="canvas-title">Live Preview</h2>
+          <div class="canvas-tabs">
+            <button id="canvas-tab-preview" type="button" class="canvas-pill active">Preview</button>
+            <button id="canvas-tab-code" type="button" class="canvas-pill">Code</button>
+          </div>
+          <div id="canvas-size-toggle" class="canvas-tabs desktop-only">
+            <button id="canvas-size-desktop" type="button" class="canvas-pill active" title="Desktop width">Desktop</button>
+            <button id="canvas-size-mobile" type="button" class="canvas-pill" title="Mobile width">Mobile</button>
+          </div>
+        </div>
+        <div class="canvas-actions">
+          <button id="canvas-refresh-btn" type="button" class="icon-btn ghost-btn" title="Refresh preview">↻</button>
+          <button id="canvas-copy-btn" type="button" class="btn btn-secondary btn-sm">Copy Code</button>
+          <button class="icon-btn ghost-btn" data-close="code-canvas-modal">✕</button>
+        </div>
+      </div>
+      <div class="canvas-body">
+        <div id="canvas-frame-wrap" class="canvas-frame-wrap">
+          <iframe id="canvas-iframe" class="canvas-iframe" sandbox="allow-scripts" referrerpolicy="no-referrer" title="Sandboxed Code Preview"></iframe>
+        </div>
+        <div id="canvas-terminal-wrap" class="canvas-terminal-wrap hidden">
+          <div class="canvas-term-bar">
+            <select id="canvas-lang-select" class="input-select canvas-lang-select" aria-label="Language">
+              <option value="python">Python</option>
+              <option value="javascript">JavaScript (Node)</option>
+              <option value="typescript">TypeScript</option>
+              <option value="c">C</option>
+              <option value="cpp">C++</option>
+              <option value="java">Java</option>
+              <option value="go">Go</option>
+              <option value="rust">Rust</option>
+              <option value="csharp">C#</option>
+              <option value="php">PHP</option>
+              <option value="ruby">Ruby</option>
+              <option value="bash">Bash</option>
+              <option value="sql">SQL (SQLite)</option>
+              <option value="swift">Swift</option>
+              <option value="r">R</option>
+              <option value="lua">Lua</option>
+              <option value="perl">Perl</option>
+              <option value="scala">Scala</option>
+              <option value="haskell">Haskell</option>
+              <option value="zig">Zig</option>
+            </select>
+            <span id="canvas-exit-badge" class="cite-pill hidden"></span>
+            <button id="canvas-run-btn" type="button" class="btn btn-primary btn-sm" style="margin-left:auto;">▶ Run Code</button>
+          </div>
+          <label for="canvas-stdin" class="canvas-label">Input (stdin, optional)</label>
+          <textarea id="canvas-stdin" rows="2" class="canvas-stdin" placeholder="Optional program input..."></textarea>
+          <label class="canvas-label">Output</label>
+          <pre id="canvas-output" class="canvas-output">Click "▶ Run Code" to execute in an isolated sandbox.</pre>
+        </div>
+        <pre id="canvas-code-view" class="canvas-code-view hidden"><code id="canvas-code-text"></code></pre>
+      </div>
+    </div>
+  </div>
+
+  <script src="/static/releases/v3.6.4/app.js"></script>
+</body>
+</html>
