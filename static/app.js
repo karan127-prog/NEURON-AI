@@ -4750,6 +4750,77 @@
     setTimeout(() => (cvEls.copyBtn.textContent = "Copy Code"), 1400);
   });
 
+  function initStarfield(canvas, isVisibleFn) {
+    if (!canvas) return;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    const reduced = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    let width = 0;
+    let height = 0;
+    let stars = [];
+
+    const makeStars = () => {
+      const rect = canvas.getBoundingClientRect();
+      width = Math.max(1, Math.floor(rect.width || window.innerWidth));
+      height = Math.max(1, Math.floor(rect.height || window.innerHeight));
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      const count = width < 768 ? 54 : 92;
+      stars = Array.from({ length: count }, () => {
+        const bright = Math.random() > 0.82;
+        return {
+          x: Math.random() * width,
+          y: Math.random() * height,
+          r: bright ? 0.95 + Math.random() * 0.45 : 0.45 + Math.random() * 0.5,
+          vx: (Math.random() - 0.5) * 0.08,
+          vy: -(0.04 + Math.random() * 0.11),
+          baseA: bright ? 0.34 + Math.random() * 0.24 : 0.14 + Math.random() * 0.20,
+          twinkleSpeed: 0.008 + Math.random() * 0.016,
+          phase: Math.random() * Math.PI * 2,
+        };
+      });
+    };
+
+    const drawFrame = (animate) => {
+      const isLight = document.documentElement.getAttribute("data-theme") === "light";
+      const visible = !document.hidden && !isLight && (!isVisibleFn || isVisibleFn());
+      if (visible) {
+        ctx.clearRect(0, 0, width, height);
+        for (const s of stars) {
+          if (animate) {
+            s.x += s.vx;
+            s.y += s.vy;
+            s.phase += s.twinkleSpeed;
+            if (s.y < -4) {
+              s.y = height + 4;
+              s.x = Math.random() * width;
+            }
+            if (s.x < -4) s.x = width + 4;
+            if (s.x > width + 4) s.x = -4;
+          }
+          const alpha = Math.max(0.06, Math.min(0.68, s.baseA + Math.sin(s.phase) * 0.12));
+          ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
+          ctx.beginPath();
+          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      if (animate) requestAnimationFrame(() => drawFrame(true));
+    };
+
+    makeStars();
+    window.addEventListener("resize", makeStars, { passive: true });
+    drawFrame(!reduced);
+  }
+
+  initStarfield(document.getElementById("starfield-canvas"));
+  initStarfield(
+    document.getElementById("ps-starfield-canvas"),
+    () => !els.personalSpacePanel?.classList.contains("hidden")
+  );
+
   // Register PWA service worker + live update listener
   if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/static/sw.js").then((reg) => {
