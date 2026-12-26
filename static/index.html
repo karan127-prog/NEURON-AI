@@ -17,7 +17,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=47" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=58" />
+  <link rel="stylesheet" href="/static/styles.css?v=59" />
 </head>
 <body>
   <!-- Subtle monochrome moving stars behind every chat (dark theme) -->
@@ -183,7 +183,8 @@
           <div id="user-display-name" class="user-name">User</div>
           <div id="user-role-badge" class="user-role">User</div>
         </div>
-        <button id="logout-btn" class="icon-btn ghost-btn" title="Log out">⎋</button>
+        <button id="switch-account-btn" class="icon-btn ghost-btn" type="button" title="Switch or add account">⇄</button>
+        <button id="logout-btn" class="icon-btn ghost-btn" type="button" title="Log out">⎋</button>
       </div>
 
       <div class="sidebar-footer authed-only">
@@ -974,6 +975,35 @@
     </div>
   </div>
 
+  <!-- PIN-Protected Multi-Account Switcher Modal -->
+  <div id="accounts-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="accounts-modal-title">
+    <div class="modal-backdrop" data-close="accounts-modal"></div>
+    <div class="modal-card modal-pin">
+      <div class="modal-head">
+        <h2 id="accounts-modal-title">⇄ Switch Account</h2>
+        <button class="icon-btn ghost-btn" type="button" data-close="accounts-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="field-help" style="margin-top:0;">Switch between saved accounts on this device. Switching into an <strong>Admin</strong> account always requires your Admin PIN.</p>
+        <div id="accounts-list" class="account-switch-list"></div>
+
+        <form id="accounts-pin-form" class="account-pin-panel hidden" autocomplete="off">
+          <div id="accounts-pin-label" class="field-help" style="margin:0 0 6px;">Enter Admin Chat Lock PIN to switch</div>
+          <div class="model-row">
+            <input id="accounts-pin-input" type="password" inputmode="numeric" maxlength="16" class="input-text" placeholder="Admin PIN" autocomplete="off" />
+            <button id="accounts-pin-submit" type="submit" class="btn btn-primary btn-sm">Unlock</button>
+          </div>
+          <button id="accounts-pin-cancel" type="button" class="text-btn" style="margin-top:6px;padding-left:0;">Cancel</button>
+        </form>
+
+        <div id="accounts-error" class="auth-error hidden" style="margin-top:10px;"></div>
+        <div class="pane-foot" style="margin-top:14px;">
+          <button id="accounts-add-btn" type="button" class="btn btn-secondary full-width">＋ Add another account</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- Preview Modal -->
   <div id="preview-modal" class="modal hidden" role="dialog" aria-modal="true">
     <div class="modal-backdrop" data-close="preview-modal"></div>
@@ -1049,6 +1079,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=62"></script>
+  <script src="/static/app.js?v=63"></script>
 </body>
 </html>

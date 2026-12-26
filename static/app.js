@@ -5455,4 +5455,199 @@
       hideSplashScreen();
     }
   })();
+
+  // ── PIN-Protected Multi-Account Switcher (v3.7.1) ───────────────────────
+  (function initAccountSwitcher() {
+    const switchBtn = document.getElementById("switch-account-btn");
+    const modal = document.getElementById("accounts-modal");
+    const listEl = document.getElementById("accounts-list");
+    const pinForm = document.getElementById("accounts-pin-form");
+    const pinLabel = document.getElementById("accounts-pin-label");
+    const pinInput = document.getElementById("accounts-pin-input");
+    const pinSubmit = document.getElementById("accounts-pin-submit");
+    const pinCancel = document.getElementById("accounts-pin-cancel");
+    const errEl = document.getElementById("accounts-error");
+    const addBtn = document.getElementById("accounts-add-btn");
+    if (!switchBtn || !modal || !listEl) return;
+
+    let pendingAction = null; // { type: "switch" | "remove", username, display_name }
+    let cachedAccounts = [];
+
+    function showErr(msg) {
+      if (!errEl) return;
+      errEl.textContent = msg || "";
+      errEl.classList.toggle("hidden", !msg);
+    }
+
+    function hidePinPanel() {
+      pendingAction = null;
+      pinForm?.classList.add("hidden");
+      if (pinInput) pinInput.value = "";
+    }
+
+    function openPinPanel(type, acc) {
+      showErr("");
+      if (!acc.pin_set) {
+        hidePinPanel();
+        showErr("Admin account has no Chat Lock PIN yet. Log in with Google/Email directly, or set a Chat Lock PIN in Admin Settings.");
+        return;
+      }
+      pendingAction = { type, username: acc.username, display_name: acc.display_name };
+      if (pinLabel) {
+        pinLabel.textContent =
+          type === "remove"
+            ? `Enter Admin PIN to remove ${acc.display_name}`
+            : `Enter Admin PIN to switch to ${acc.display_name}`;
+      }
+      if (pinSubmit) pinSubmit.textContent = type === "remove" ? "Remove" : "Unlock";
+      pinForm?.classList.remove("hidden");
+      setTimeout(() => pinInput?.focus(), 40);
+    }
+
+    async function doSwitch(username, pin = "") {
+      showErr("");
+      const res = await fetch("/api/auth/switch-account", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, pin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Could not switch account.");
+      window.location.reload();
+    }
+
+    async function doRemove(username, pin = "") {
+      showErr("");
+      const res = await fetch("/api/auth/accounts/remove", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ username, pin }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Could not remove account.");
+      if (data.logged_out_active) {
+        window.location.reload();
+        return;
+      }
+      hidePinPanel();
+      await loadAccounts();
+    }
+
+    function renderAccounts(accounts) {
+      cachedAccounts = accounts || [];
+      listEl.innerHTML = "";
+      if (!cachedAccounts.length) {
+        listEl.innerHTML = `<div class="empty-history">No saved accounts yet.</div>`;
+        return;
+      }
+      for (const acc of cachedAccounts) {
+        const row = document.createElement("div");
+        row.className = `account-switch-row${acc.is_active ? " active" : ""}`;
+        const initial = (acc.display_name || acc.username || "U").trim().charAt(0).toUpperCase();
+        const roleLabel = acc.role === "admin" ? "👑 Admin" : "User";
+        const badgeText = acc.is_active ? "Active" : acc.requires_pin ? "🔒 PIN" : "Switch";
+        row.innerHTML = `
+          <span class="user-avatar">${escapeHtml(initial)}</span>
+          <div class="account-switch-meta">
+            <div class="account-switch-name">${escapeHtml(acc.display_name || acc.username)}</div>
+            <div class="account-switch-sub">${roleLabel} · ${escapeHtml(acc.username)}</div>
+          </div>
+          <span class="account-switch-badge">${badgeText}</span>
+          ${acc.is_active ? "" : '<button type="button" class="account-switch-remove" title="Remove from this device">✕</button>'}
+        `;
+        row.addEventListener("click", async (e) => {
+          if (e.target.closest(".account-switch-remove")) return;
+          if (acc.is_active) {
+            modal.classList.add("hidden");
+            return;
+          }
+          if (acc.requires_pin) {
+            openPinPanel("switch", acc);
+            return;
+          }
+          try {
+            await doSwitch(acc.username);
+          } catch (err) {
+            showErr(err.message);
+          }
+        });
+        row.querySelector(".account-switch-remove")?.addEventListener("click", async (e) => {
+          e.stopPropagation();
+          if (acc.requires_pin) {
+            openPinPanel("remove", acc);
+            return;
+          }
+          if (!confirm(`Remove ${acc.display_name || acc.username} from this device?`)) return;
+          try {
+            await doRemove(acc.username);
+          } catch (err) {
+            showErr(err.message);
+          }
+        });
+        listEl.appendChild(row);
+      }
+    }
+
+    async function loadAccounts() {
+      showErr("");
+      hidePinPanel();
+      listEl.innerHTML = `<div class="empty-history">Loading accounts…</div>`;
+      try {
+        const res = await fetch("/api/auth/accounts");
+        if (!res.ok) throw new Error("Could not load saved accounts.");
+        const data = await res.json();
+        renderAccounts(data.accounts || []);
+      } catch (err) {
+        listEl.innerHTML = "";
+        showErr(err.message);
+      }
+    }
+
+    switchBtn.addEventListener("click", () => {
+      closeMobileDrawer();
+      modal.classList.remove("hidden");
+      loadAccounts();
+    });
+
+    pinCancel?.addEventListener("click", () => {
+      hidePinPanel();
+      showErr("");
+    });
+
+    pinForm?.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!pendingAction) return;
+      const pin = (pinInput?.value || "").trim();
+      if (!pin) {
+        showErr("Please enter your Admin PIN.");
+        return;
+      }
+      if (pinSubmit) pinSubmit.disabled = true;
+      try {
+        if (pendingAction.type === "remove") {
+          await doRemove(pendingAction.username, pin);
+        } else {
+          await doSwitch(pendingAction.username, pin);
+        }
+      } catch (err) {
+        showErr(err.message);
+        if (pinInput) pinInput.value = "";
+        pinInput?.focus();
+      } finally {
+        if (pinSubmit) pinSubmit.disabled = false;
+      }
+    });
+
+    addBtn?.addEventListener("click", () => {
+      const activeAdmin = cachedAccounts.find((a) => a.is_active && a.role === "admin");
+      if (activeAdmin && !activeAdmin.pin_set) {
+        const ok = confirm(
+          "Your Admin account doesn't have a Chat Lock PIN yet. Set one in Settings → Chat Lock first so you can switch back to Admin with a PIN (and keep others locked out). Add another account anyway?"
+        );
+        if (!ok) return;
+      }
+      modal.classList.add("hidden");
+      openAuthModal("login");
+    });
+  })();
 })();

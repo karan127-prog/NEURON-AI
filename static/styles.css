@@ -1105,6 +1105,91 @@ html, body {
   color: var(--text);
 }
 
+/* PIN-Protected Multi-Account Switcher (strictly monochrome) */
+.account-switch-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.account-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.account-switch-row:hover {
+  background: var(--bg-panel);
+  border-color: var(--border-strong);
+}
+
+.account-switch-row.active {
+  border-color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.account-switch-meta {
+  flex: 1;
+  min-width: 0;
+}
+
+.account-switch-name {
+  font-size: 0.86rem;
+  font-weight: 600;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-switch-sub {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.account-switch-badge {
+  font-size: 0.68rem;
+  color: var(--text-muted);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.account-switch-remove {
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  border-radius: 8px;
+  padding: 4px 6px;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.account-switch-remove:hover {
+  border-color: var(--border);
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.account-pin-panel {
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border-strong);
+  background: rgba(255, 255, 255, 0.04);
+}
+
 .msg-meta {
   margin-top: 10px;
   display: flex;

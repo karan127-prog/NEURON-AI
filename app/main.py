@@ -48,6 +48,8 @@ from app.oauth import (
 from app.charts import build_chart_spec_prompt, create_chart_png
 from app.config import DATA_DIR, STATIC_DIR, UPLOADS_DIR, get_public_status, get_settings, mask_secret, update_settings
 from app.db import (
+    decrypt_text,
+    encrypt_text,
     get_key_source,
     db_clear_personal_msgs,
     db_create_personal_char,
@@ -773,6 +775,98 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
+ACCOUNTS_COOKIE_NAME = "neuron_accounts"
+MAX_SAVED_ACCOUNTS = 5
+_ADMIN_SWITCH_FAILS: Dict[str, tuple[int, float]] = {}
+
+
+def _read_saved_accounts(request: Request) -> Dict[str, str]:
+    raw = request.cookies.get(ACCOUNTS_COOKIE_NAME) or ""
+    if not raw:
+        return {}
+    plain = decrypt_text(raw, fallback="")
+    if not plain:
+        return {}
+    try:
+        data = json.loads(plain)
+        if not isinstance(data, dict):
+            return {}
+        out: Dict[str, str] = {}
+        for k, v in data.items():
+            if isinstance(k, str) and isinstance(v, str) and k.strip() and v.strip():
+                out[k.strip().lower()] = v.strip()
+        return out
+    except Exception:
+        return {}
+
+
+def _write_saved_accounts(response: Response, accounts: Dict[str, str]) -> None:
+    if not accounts:
+        response.delete_cookie(ACCOUNTS_COOKIE_NAME, path="/")
+        return
+    # Keep at most MAX_SAVED_ACCOUNTS (most recently added/updated at end)
+    items = list(accounts.items())[-MAX_SAVED_ACCOUNTS:]
+    trimmed = dict(items)
+    enc = encrypt_text(json.dumps(trimmed, separators=(",", ":")))
+    response.set_cookie(
+        key=ACCOUNTS_COOKIE_NAME,
+        value=enc,
+        httponly=True,
+        samesite="lax",
+        max_age=SESSION_TTL_SECONDS,
+        expires=datetime.fromtimestamp(time.time() + SESSION_TTL_SECONDS, tz=timezone.utc),
+        path="/",
+    )
+
+
+def _remember_account(request: Request, response: Response, username: str, raw_token: str) -> None:
+    uname = (username or "").strip().lower()
+    if not uname or not raw_token:
+        return
+    saved = _read_saved_accounts(request)
+    # Also retain the currently active session if it wasn't in the vault yet
+    cur_tok = request.cookies.get(SESSION_COOKIE_NAME)
+    if cur_tok:
+        cur_user = get_session_user(cur_tok)
+        if cur_user:
+            saved.setdefault(cur_user["username"].lower(), cur_tok)
+    saved.pop(uname, None)
+    saved[uname] = raw_token
+    _write_saved_accounts(response, saved)
+
+
+def _forget_account(request: Request, response: Response, username: str) -> None:
+    uname = (username or "").strip().lower()
+    saved = _read_saved_accounts(request)
+    if uname in saved:
+        saved.pop(uname, None)
+        _write_saved_accounts(response, saved)
+
+
+def _verify_admin_switch_pin(target_username: str, pin: str) -> None:
+    uname = (target_username or "").strip().lower()
+    now = time.time()
+    fails, lock_until = _ADMIN_SWITCH_FAILS.get(uname, (0, 0.0))
+    if lock_until > now:
+        wait_s = int(lock_until - now) + 1
+        raise HTTPException(
+            status_code=429,
+            detail=f"Too many wrong PIN attempts. Wait {wait_s}s and try again.",
+        )
+    if not has_chat_lock_pin(uname):
+        raise HTTPException(
+            status_code=403,
+            detail="Admin account has no PIN set yet. Log in directly with Google/Email, or set a Chat Lock PIN on Admin first.",
+        )
+    if not verify_chat_lock_pin(uname, pin or ""):
+        fails += 1
+        lock_until = (now + 60.0) if fails >= 5 else 0.0
+        _ADMIN_SWITCH_FAILS[uname] = (0 if fails >= 5 else fails, lock_until)
+        log_event(uname, "admin_switch_failed", f"attempt={fails}")
+        raise HTTPException(status_code=403, detail="Incorrect Admin PIN.")
+    _ADMIN_SWITCH_FAILS.pop(uname, None)
+
+
 GUEST_COOKIE_NAME = "neuron_guest_id"
 GUEST_MSG_LIMIT = 4
 GUEST_IP_DAILY_LIMIT = 16
@@ -800,12 +894,12 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.7.0"
-APP_UPDATE_NOTES = "Single WhatsApp-style Locked Chats folder + Beta-to-Public staged update rollout (test on 1 user account before releasing to all)!"
+APP_VERSION = "3.7.1"
+APP_UPDATE_NOTES = "PIN-Protected Multi-Account Switcher — switch between user accounts in 1 tap, while Admin account ALWAYS requires your Admin PIN!"
 APP_CHANGELOG = [
-    "All locked chats now live cleanly inside ONE single 'Locked Chats (N)' folder in the sidebar — enter your PIN once to view all locked chats together, with Back and 1-click Lock buttons.",
-    "Locked chats stay hidden from normal chat lists, folders, and search until unlocked with your PIN.",
-    "New Admin Staged Update Rollout (Beta → Public): set a beta tester username/email so updates arrive on your test user account FIRST, then click 'Publish to All Users' after reviewing!",
+    "Added a secure Account Switcher (⇄ next to your profile): keep multiple accounts logged in on one phone without losing your sessions.",
+    "Admin Protection: switching into (or removing) an Admin account from another user ALWAYS requires your Admin Chat Lock PIN — zero raw tokens are ever stored in browser localStorage.",
+    "All saved sessions are stored inside a Fernet-encrypted HttpOnly cookie vault with automatic lockout after 5 wrong PIN attempts.",
 ]
 
 
@@ -1069,6 +1163,7 @@ def api_oauth_callback(provider: str, request: Request, code: str = "", state: s
         )
         resp = RedirectResponse(url="/", status_code=302)
         _set_session_cookie(resp, res["token"])
+        _remember_account(request, resp, res["user"]["username"], res["token"])
         return resp
     except Exception as e:
         return RedirectResponse(url=f"/?auth_error={quote(str(e)[:180])}", status_code=302)
@@ -1083,7 +1178,7 @@ def api_email_send_code(payload: EmailOtpSendRequest) -> Dict[str, Any]:
 
 
 @app.post("/api/auth/email/verify-code")
-def api_email_verify_code(payload: EmailOtpVerifyRequest, response: Response) -> Dict[str, Any]:
+def api_email_verify_code(payload: EmailOtpVerifyRequest, request: Request, response: Response) -> Dict[str, Any]:
     try:
         email = verify_email_otp(payload.email, payload.code)
         default_name = email.split("@")[0].replace(".", " ").replace("_", " ").title()[:40] or "User"
@@ -1094,6 +1189,7 @@ def api_email_verify_code(payload: EmailOtpVerifyRequest, response: Response) ->
             display_name=default_name,
         )
         _set_session_cookie(response, res["token"])
+        _remember_account(request, response, res["user"]["username"], res["token"])
         return {"user": res["user"]}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
@@ -1109,36 +1205,149 @@ def api_update_profile(payload: ProfileUpdateRequest, user: Dict[str, Any] = Dep
 
 
 @app.post("/api/auth/register")
-def api_auth_register(payload: AuthRegisterRequest, response: Response) -> Dict[str, Any]:
+def api_auth_register(payload: AuthRegisterRequest, request: Request, response: Response) -> Dict[str, Any]:
     try:
         res = register_user(payload.username, payload.password, payload.display_name or "")
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     _set_session_cookie(response, res["token"])
+    _remember_account(request, response, res["user"]["username"], res["token"])
     return {"user": res["user"]}
 
 
 @app.post("/api/auth/login")
-def api_auth_login(payload: AuthLoginRequest, response: Response) -> Dict[str, Any]:
+def api_auth_login(payload: AuthLoginRequest, request: Request, response: Response) -> Dict[str, Any]:
     try:
         res = login_user(payload.username, payload.password)
     except ValueError as e:
         raise HTTPException(status_code=401, detail=str(e))
     _set_session_cookie(response, res["token"])
+    _remember_account(request, response, res["user"]["username"], res["token"])
     return {"user": res["user"]}
 
 
 @app.post("/api/auth/logout")
 def api_auth_logout(request: Request, response: Response) -> Dict[str, Any]:
     token = request.cookies.get(SESSION_COOKIE_NAME)
+    user = get_session_user(token)
     logout_token(token)
+    if user:
+        _forget_account(request, response, user["username"])
     response.delete_cookie(SESSION_COOKIE_NAME, path="/")
     return {"ok": True}
+
+
+class SwitchAccountRequest(BaseModel):
+    username: str
+    pin: Optional[str] = None
+
+
+class RemoveSavedAccountRequest(BaseModel):
+    username: str
+    pin: Optional[str] = None
+
+
+@app.get("/api/auth/accounts")
+def api_list_saved_accounts(request: Request, response: Response) -> Dict[str, Any]:
+    cur_tok = request.cookies.get(SESSION_COOKIE_NAME)
+    cur_user = get_session_user(cur_tok)
+    cur_uname = cur_user["username"].lower() if cur_user else ""
+    saved = _read_saved_accounts(request)
+    if cur_user and cur_tok and cur_uname not in saved:
+        saved[cur_uname] = cur_tok
+        _write_saved_accounts(response, saved)
+
+    valid_saved: Dict[str, str] = {}
+    accounts_out: List[Dict[str, Any]] = []
+    dirty = False
+    for uname, tok in saved.items():
+        u = get_session_user(tok)
+        if not u:
+            dirty = True
+            continue
+        actual_uname = u["username"].lower()
+        valid_saved[actual_uname] = tok
+        is_active = bool(cur_uname and actual_uname == cur_uname)
+        is_admin = u.get("role") == "admin"
+        accounts_out.append({
+            "username": u["username"],
+            "display_name": u.get("display_name") or u["username"],
+            "role": u.get("role", "user"),
+            "is_active": is_active,
+            "requires_pin": bool(is_admin and not is_active),
+            "pin_set": has_chat_lock_pin(u["username"]) if is_admin else False,
+        })
+    if dirty:
+        _write_saved_accounts(response, valid_saved)
+    accounts_out.sort(key=lambda a: (0 if a["is_active"] else 1, 0 if a["role"] == "admin" else 1, a["display_name"].lower()))
+    return {
+        "accounts": accounts_out,
+        "active_username": cur_user["username"] if cur_user else "",
+        "max_accounts": MAX_SAVED_ACCOUNTS,
+    }
+
+
+@app.post("/api/auth/switch-account")
+def api_switch_account(payload: SwitchAccountRequest, request: Request, response: Response) -> Dict[str, Any]:
+    target_uname = (payload.username or "").strip().lower()
+    if not target_uname:
+        raise HTTPException(status_code=400, detail="Missing target account.")
+    saved = _read_saved_accounts(request)
+    cur_tok = request.cookies.get(SESSION_COOKIE_NAME)
+    cur_user = get_session_user(cur_tok)
+    cur_uname = cur_user["username"].lower() if cur_user else ""
+    target_tok = saved.get(target_uname)
+    if not target_tok and target_uname == cur_uname and cur_tok:
+        target_tok = cur_tok
+    if not target_tok:
+        raise HTTPException(status_code=404, detail="Saved account not found on this device.")
+    target_user = get_session_user(target_tok)
+    if not target_user:
+        saved.pop(target_uname, None)
+        _write_saved_accounts(response, saved)
+        raise HTTPException(status_code=401, detail="That saved session expired. Please log in again.")
+
+    # Security rule: ALWAYS require Admin Chat Lock PIN when switching INTO an Admin account from another account!
+    if target_user.get("role") == "admin" and cur_uname != target_user["username"].lower():
+        _verify_admin_switch_pin(target_user["username"], payload.pin or "")
+
+    # Ensure current account stays saved in vault when switching away
+    if cur_user and cur_tok and cur_uname not in saved:
+        saved[cur_uname] = cur_tok
+        _write_saved_accounts(response, saved)
+
+    _set_session_cookie(response, target_tok)
+    log_event(target_user["username"], "account_switch", f"from={cur_uname or 'none'}")
+    return {"ok": True, "user": target_user}
+
+
+@app.post("/api/auth/accounts/remove")
+def api_remove_saved_account(payload: RemoveSavedAccountRequest, request: Request, response: Response) -> Dict[str, Any]:
+    target_uname = (payload.username or "").strip().lower()
+    saved = _read_saved_accounts(request)
+    cur_tok = request.cookies.get(SESSION_COOKIE_NAME)
+    cur_user = get_session_user(cur_tok)
+    cur_uname = cur_user["username"].lower() if cur_user else ""
+    target_tok = saved.get(target_uname)
+    if not target_tok:
+        raise HTTPException(status_code=404, detail="Saved account not found.")
+    target_user = get_session_user(target_tok)
+    # Require Admin PIN if someone tries to remove an Admin account while NOT logged in as that Admin
+    if target_user and target_user.get("role") == "admin" and cur_uname != target_user["username"].lower():
+        _verify_admin_switch_pin(target_user["username"], payload.pin or "")
+    logout_token(target_tok)
+    saved.pop(target_uname, None)
+    _write_saved_accounts(response, saved)
+    logged_out_active = bool(target_uname == cur_uname)
+    if logged_out_active:
+        response.delete_cookie(SESSION_COOKIE_NAME, path="/")
+    return {"ok": True, "removed": target_uname, "logged_out_active": logged_out_active}
 
 
 @app.post("/api/auth/delete-account")
 def api_auth_delete_account(
     payload: DeleteAccountRequest,
+    request: Request,
     response: Response,
     user: Dict[str, Any] = Depends(require_user),
 ) -> Dict[str, Any]:
@@ -1154,6 +1363,7 @@ def api_auth_delete_account(
     to_drop = [k for k, (u, _, _) in _UNLOCK_TOKENS.items() if u == user["username"]]
     for k in to_drop:
         _UNLOCK_TOKENS.pop(k, None)
+    _forget_account(request, response, user["username"])
     response.delete_cookie(SESSION_COOKIE_NAME, path="/")
     return {"ok": True, "deleted": user["username"]}
 
