@@ -17,6 +17,8 @@ from pydantic import BaseModel, Field
 from app.auth import (
     SESSION_COOKIE_NAME,
     SESSION_TTL_SECONDS,
+    _hash_password,
+    _verify_password,
     admin_delete_user,
     admin_update_user,
     delete_own_account,
@@ -843,6 +845,14 @@ def _forget_account(request: Request, response: Response, username: str) -> None
         _write_saved_accounts(response, saved)
 
 
+def _has_custom_admin_switch_pin() -> bool:
+    return bool(db_get_meta("admin_switch_pin_hash", "").strip() and db_get_meta("admin_switch_pin_salt", "").strip())
+
+
+def _has_any_admin_switch_pin(username: str) -> bool:
+    return _has_custom_admin_switch_pin() or has_chat_lock_pin(username)
+
+
 def _verify_admin_switch_pin(target_username: str, pin: str) -> None:
     uname = (target_username or "").strip().lower()
     now = time.time()
@@ -853,17 +863,23 @@ def _verify_admin_switch_pin(target_username: str, pin: str) -> None:
             status_code=429,
             detail=f"Too many wrong PIN attempts. Wait {wait_s}s and try again.",
         )
-    if not has_chat_lock_pin(uname):
+    custom_hash = db_get_meta("admin_switch_pin_hash", "").strip()
+    custom_salt = db_get_meta("admin_switch_pin_salt", "").strip()
+    if custom_hash and custom_salt:
+        ok = _verify_password(pin or "", custom_hash, custom_salt)
+    elif has_chat_lock_pin(uname):
+        ok = verify_chat_lock_pin(uname, pin or "")
+    else:
         raise HTTPException(
             status_code=403,
-            detail="Admin account has no PIN set yet. Log in directly with Google/Email, or set a Chat Lock PIN on Admin first.",
+            detail="Admin account has no Switch PIN set yet. Log in directly with Google/Email, then set an Admin Switch PIN in Settings → Admin.",
         )
-    if not verify_chat_lock_pin(uname, pin or ""):
+    if not ok:
         fails += 1
         lock_until = (now + 60.0) if fails >= 5 else 0.0
         _ADMIN_SWITCH_FAILS[uname] = (0 if fails >= 5 else fails, lock_until)
         log_event(uname, "admin_switch_failed", f"attempt={fails}")
-        raise HTTPException(status_code=403, detail="Incorrect Admin PIN.")
+        raise HTTPException(status_code=403, detail="Incorrect Admin Switch PIN.")
     _ADMIN_SWITCH_FAILS.pop(uname, None)
 
 
@@ -894,11 +910,11 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.7.2"
-APP_UPDATE_NOTES = "Fix: Switch Account (⇄) button now always appears when switching back from older user snapshots too!"
+APP_VERSION = "3.7.3"
+APP_UPDATE_NOTES = "Dedicated Admin Switch PIN setting inside Settings → Admin (independent from your Chat Lock PIN)!"
 APP_CHANGELOG = [
-    "If you switch from Admin into a user account that is still on an older version snapshot (before v3.7.1), the monochrome ⇄ Switch Account button is now automatically injected so you can always switch back to Admin with your PIN.",
-    "Normal single-account users on older snapshots remain completely untouched.",
+    "Added a dedicated 🔐 Admin Switch PIN card in Settings → Admin so you can set or change your Admin switch passcode independently from Chat Lock PIN.",
+    "For seamless upgrades, if no custom Admin Switch PIN is set yet, your existing Chat Lock PIN continues to work as fallback until you set a custom one.",
 ]
 
 
@@ -1281,7 +1297,7 @@ def api_list_saved_accounts(request: Request, response: Response) -> Dict[str, A
             "role": u.get("role", "user"),
             "is_active": is_active,
             "requires_pin": bool(is_admin and not is_active),
-            "pin_set": has_chat_lock_pin(u["username"]) if is_admin else False,
+            "pin_set": _has_any_admin_switch_pin(u["username"]) if is_admin else False,
         })
     if dirty:
         _write_saved_accounts(response, valid_saved)
@@ -1411,6 +1427,48 @@ class AdminRolloutRequest(BaseModel):
     beta_testers: Optional[str] = None
     publish_public: bool = False
     public_version: Optional[str] = None
+
+
+class AdminSwitchPinRequest(BaseModel):
+    current_pin: Optional[str] = None
+    new_pin: str
+
+
+@app.get("/api/admin/switch-pin")
+def api_admin_get_switch_pin(admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+    custom_set = _has_custom_admin_switch_pin()
+    chat_set = has_chat_lock_pin(admin["username"])
+    mode = "custom" if custom_set else ("chat_lock" if chat_set else "none")
+    return {
+        "custom_pin_set": custom_set,
+        "chat_lock_pin_set": chat_set,
+        "effective_mode": mode,
+    }
+
+
+@app.post("/api/admin/switch-pin")
+def api_admin_set_switch_pin(
+    payload: AdminSwitchPinRequest,
+    admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    clean_new = (payload.new_pin or "").strip()
+    if len(clean_new) < 4 or len(clean_new) > 16:
+        raise HTTPException(status_code=400, detail="Admin Switch PIN must be 4–16 digits or characters.")
+    if _has_custom_admin_switch_pin():
+        cur_hash = db_get_meta("admin_switch_pin_hash", "").strip()
+        cur_salt = db_get_meta("admin_switch_pin_salt", "").strip()
+        if not payload.current_pin or not _verify_password(payload.current_pin.strip(), cur_hash, cur_salt):
+            raise HTTPException(status_code=400, detail="Current Admin Switch PIN is incorrect.")
+    new_hash, new_salt = _hash_password(clean_new)
+    db_set_meta("admin_switch_pin_hash", new_hash)
+    db_set_meta("admin_switch_pin_salt", new_salt)
+    _ADMIN_SWITCH_FAILS.pop(admin["username"].lower(), None)
+    log_event(admin["username"], "admin_switch_pin_updated", "updated dedicated Admin Switch PIN")
+    return {
+        "ok": True,
+        "custom_pin_set": True,
+        "effective_mode": "custom",
+    }
 
 
 @app.get("/api/admin/rollout")

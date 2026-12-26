@@ -134,12 +134,12 @@
             if (acc.requires_pin) {
               if (!acc.pin_set) {
                 pinForm.style.display = "none";
-                setErr("Admin account has no Chat Lock PIN set. Log out and sign in with Google/Email.");
+                setErr("Admin account has no Switch PIN set. Log out and sign in with Google/Email.");
                 return;
               }
               setErr("");
               pendingUser = acc.username;
-              pinLabel.textContent = `Enter Admin PIN to switch to ${acc.display_name}`;
+              pinLabel.textContent = `Enter Admin Switch PIN to switch to ${acc.display_name}`;
               pinForm.style.display = "block";
               setTimeout(() => pinInput.focus(), 40);
               return;

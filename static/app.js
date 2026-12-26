@@ -2980,6 +2980,33 @@
         }
       }
 
+      const spRes = await fetch("/api/admin/switch-pin");
+      if (spRes.ok) {
+        const sp = await spRes.json();
+        const badgeEl = document.getElementById("admin-switch-pin-badge");
+        const statusEl = document.getElementById("admin-switch-pin-status");
+        const curGrp = document.getElementById("admin-switch-pin-cur-group");
+        const saveBtn = document.getElementById("admin-save-switch-pin-btn");
+        if (badgeEl) {
+          badgeEl.textContent =
+            sp.effective_mode === "custom"
+              ? "Custom PIN Active"
+              : sp.effective_mode === "chat_lock"
+              ? "Using Chat Lock PIN"
+              : "Not Set";
+        }
+        if (statusEl) {
+          statusEl.textContent =
+            sp.effective_mode === "custom"
+              ? "Your dedicated Admin Switch PIN is active. Enter your current PIN below to change it."
+              : sp.effective_mode === "chat_lock"
+              ? "Currently falling back to your Chat Lock PIN. Set a separate Admin Switch PIN below (optional)."
+              : "No PIN is set yet! Set one below so you can securely switch between Admin and User accounts.";
+        }
+        if (curGrp) curGrp.classList.toggle("hidden", !sp.custom_pin_set);
+        if (saveBtn) saveBtn.textContent = sp.custom_pin_set ? "Change Admin Switch PIN" : "Save Admin Switch PIN";
+      }
+
       const analyticsRes = await fetch("/api/admin/analytics");
       if (analyticsRes.ok) {
         const an = await analyticsRes.json();
@@ -3793,6 +3820,42 @@
       els.adminFeedback.className = "settings-feedback ok";
       loadAdminUsers();
     }
+  });
+
+  document.getElementById("admin-save-switch-pin-btn")?.addEventListener("click", async () => {
+    const curEl = document.getElementById("admin-switch-pin-cur");
+    const newEl = document.getElementById("admin-switch-pin-new");
+    const confEl = document.getElementById("admin-switch-pin-confirm");
+    const curPin = (curEl?.value || "").trim();
+    const newPin = (newEl?.value || "").trim();
+    const confPin = (confEl?.value || "").trim();
+    if (newPin.length < 4 || newPin.length > 16) {
+      els.adminFeedback.textContent = "Admin Switch PIN must be 4–16 digits or characters.";
+      els.adminFeedback.className = "settings-feedback err";
+      return;
+    }
+    if (newPin !== confPin) {
+      els.adminFeedback.textContent = "New PIN and Confirm PIN do not match.";
+      els.adminFeedback.className = "settings-feedback err";
+      return;
+    }
+    const res = await fetch("/api/admin/switch-pin", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ current_pin: curPin || null, new_pin: newPin }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      els.adminFeedback.textContent = d.detail || "Could not update Admin Switch PIN.";
+      els.adminFeedback.className = "settings-feedback err";
+      return;
+    }
+    if (curEl) curEl.value = "";
+    if (newEl) newEl.value = "";
+    if (confEl) confEl.value = "";
+    els.adminFeedback.textContent = "Admin Switch PIN updated!";
+    els.adminFeedback.className = "settings-feedback ok";
+    loadAdminUsers();
   });
 
   document.getElementById("admin-reset-all-limits-btn")?.addEventListener("click", async () => {
@@ -5489,15 +5552,15 @@
       showErr("");
       if (!acc.pin_set) {
         hidePinPanel();
-        showErr("Admin account has no Chat Lock PIN yet. Log in with Google/Email directly, or set a Chat Lock PIN in Admin Settings.");
+        showErr("Admin account has no Switch PIN yet. Log in with Google/Email directly, then set one in Settings → Admin.");
         return;
       }
       pendingAction = { type, username: acc.username, display_name: acc.display_name };
       if (pinLabel) {
         pinLabel.textContent =
           type === "remove"
-            ? `Enter Admin PIN to remove ${acc.display_name}`
-            : `Enter Admin PIN to switch to ${acc.display_name}`;
+            ? `Enter Admin Switch PIN to remove ${acc.display_name}`
+            : `Enter Admin Switch PIN to switch to ${acc.display_name}`;
       }
       if (pinSubmit) pinSubmit.textContent = type === "remove" ? "Remove" : "Unlock";
       pinForm?.classList.remove("hidden");

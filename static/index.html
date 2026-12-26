@@ -807,6 +807,25 @@
 
           <div class="db-card">
             <div class="section-head">
+              <strong>🔐 Admin Switch PIN</strong>
+              <span class="cite-pill" id="admin-switch-pin-badge">Loading…</span>
+            </div>
+            <div id="admin-switch-pin-status" class="field-help">Separate passcode required whenever anyone switches back into your Admin account from another user.</div>
+            <div id="admin-switch-pin-cur-group" class="form-group hidden" style="margin-top:8px;">
+              <label for="admin-switch-pin-cur">Current Admin Switch PIN</label>
+              <input id="admin-switch-pin-cur" type="password" inputmode="numeric" maxlength="16" class="input-text" placeholder="Current PIN" autocomplete="off" />
+            </div>
+            <div class="model-row" style="margin-top:8px;">
+              <input id="admin-switch-pin-new" type="password" inputmode="numeric" maxlength="16" class="input-text" placeholder="New PIN (4–16 chars)" autocomplete="off" />
+              <input id="admin-switch-pin-confirm" type="password" inputmode="numeric" maxlength="16" class="input-text" placeholder="Confirm PIN" autocomplete="off" />
+            </div>
+            <div class="model-row" style="margin-top:8px;">
+              <button id="admin-save-switch-pin-btn" type="button" class="btn btn-primary btn-sm">Save Admin Switch PIN</button>
+            </div>
+          </div>
+
+          <div class="db-card">
+            <div class="section-head">
               <strong>📊 Usage Analytics (7 Days · IST)</strong>
               <button id="admin-reset-all-limits-btn" type="button" class="btn btn-secondary btn-sm">↻ Reset All Limits</button>
             </div>
@@ -1079,6 +1098,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=63"></script>
+  <script src="/static/app.js?v=64"></script>
 </body>
 </html>
