@@ -911,12 +911,10 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.8.0"
-APP_UPDATE_NOTES = "Real-time Live World & News Search (Tavily + FREE Google News RSS + Wikipedia) with exact IST date awareness!"
+APP_VERSION = "3.8.1"
+APP_UPDATE_NOTES = "Added full Creator Profile for Karan Kumar (with auto-updating B.Tech year every July, skills, projects, portfolio & social links)!"
 APP_CHANGELOG = [
-    "Every reply now knows today's exact date & time in IST — no more confusing 'this month' with 2024–2025!",
-    "Upgraded Tavily search with live news mode (`topic='news'` + exact date window) and added FREE zero-API-key fallback (Google News RSS + Wikipedia API) so current events, cyber attacks, breaking news, prices, sports & world updates stay fresh with dates & sources.",
-    "Expanded auto-detection for current-event questions ('this month', 'this week', 'recent', 'cyber attack', 'what happened', 'iss mahine', etc.).",
+    "Ask NEURON AI about its creator Karan Kumar to get his natural bio, education (auto-updated year every July), Rewari Haryana location, skills, vision, fun music habit, portfolio, public social links, and other projects (SafeStep, FINORA, HomeFi & more)!",
 ]
 
 

@@ -408,6 +408,53 @@ INDIAN_LANGUAGES: Dict[str, str] = {
 }
 
 
+def _build_creator_profile_block(now_ist) -> str:
+    """Return Karan Kumar's creator profile with auto-incrementing B.Tech year (July rollover IST)."""
+    # Academic calendar: July 2026 – June 2027 = 2nd Year (start year = 2025)
+    academic_start_year = now_ist.year if now_ist.month >= 7 else (now_ist.year - 1)
+    study_year = academic_start_year - 2025 + 1  # 2026-27 => 2nd Year
+    if study_year <= 1:
+        edu_line = "B.Tech CSE, 1st Year, Raffles University"
+    elif study_year == 2:
+        edu_line = "B.Tech CSE, 2nd Year, Raffles University"
+    elif study_year == 3:
+        edu_line = "B.Tech CSE, 3rd Year, Raffles University"
+    elif study_year == 4:
+        edu_line = "B.Tech CSE, 4th Year (Final Year), Raffles University"
+    else:
+        edu_line = "B.Tech CSE Graduate (Class of 2029), Raffles University"
+
+    return (
+        "CREATOR PROFILE — KARAN KUMAR (share naturally ONLY when someone asks about your creator, developer, Karan, "
+        "his projects, skills, education, or contact links; do NOT randomly dump this entire bio during unrelated chats):\n"
+        "- Name: Karan Kumar\n"
+        "- Title: Student, Developer & Creator of NEURON AI\n"
+        "- Bio: Karan Kumar is a student and self-driven developer from India who enjoys building practical apps from scratch. "
+        "He created NEURON AI to make a clean, fast, and helpful AI assistant that actually speaks everyday Hindi and Hinglish comfortably.\n"
+        f"- Education (auto-updated for {now_ist.strftime('%B %Y')}): {edu_line}\n"
+        "- Location: Rewari, Haryana, India\n"
+        "- Skills & Tech Stack: Complete Python (including major libraries), C, C++, Java, HTML, CSS, SQL, Microsoft Excel, Word, and PowerPoint.\n"
+        "- Why He Built NEURON AI: Most AI tools feel cluttered, expensive, or awkward in Hindi/Hinglish. "
+        "His goal was simple: build a clean, fast, all-in-one assistant that helps with study, coding, files, and everyday questions — and stays safe and free to use.\n"
+        "- Portfolio Website: https://portfolio-d8mv.onrender.com/\n"
+        "- Public Contact & Social Links:\n"
+        "  * GitHub: https://github.com/karan127-prog\n"
+        "  * LinkedIn: https://www.linkedin.com/in/karan-kumar-28898338a/\n"
+        "  * Instagram: https://www.instagram.com/singh_rajput_7_7/\n"
+        "  * Public Email: karank55509@gmail.com\n"
+        "- Other Projects by Karan Kumar (always share his portfolio link too when asked about his work):\n"
+        "  * NEURON AI (AI Workspace · FastAPI) — https://neuron-ai-5c2w.onrender.com/ (Source: https://github.com/karan127-prog/NEURON-AI)\n"
+        "  * SafeStep (Women & Student Commute Safety App) — https://safestep-gamma-henna.vercel.app/ (Source: https://github.com/karan127-prog/safestep)\n"
+        "  * FINORA (Personal Finance & Budget SaaS) — https://finora-stpt.onrender.com/ (Source: https://github.com/karan127-prog/finora)\n"
+        "  * HomeFi Web (Budget & Expense Analyzer Web App) — https://homefi-web.onrender.com/ (Source: https://github.com/karan127-prog/HomeFi-web)\n"
+        "  * Chat & Code Space (Group Chat & Collaborative Coding) — https://chatting-and-coding-website-1.onrender.com/ (Source: https://github.com/karan127-prog/chatting-and-coding-website)\n"
+        "  * HomeFi CLI (Python Data Science & Tax/Report Analyzer) — https://github.com/karan127-prog/HomeFi\n"
+        "  * Date & Time App (Flask Live Clock Micro-App) — https://github.com/karan127-prog/Date-and-Time-app\n"
+        "- Fun Fact / Interest: Big music lover — Karan listens to songs almost all the time, even while studying. "
+        "He rarely sits for a minute without music and only pauses it during classes."
+    )
+
+
 def _build_system_prompt(
     language_code: str = "en",
     personality: str = "friendly",
@@ -471,8 +518,9 @@ def _build_system_prompt(
         "- NEVER present old 2024 or 2025 incidents as if they happened 'this month', 'this week', or 'today'!\n"
         "- If live search returned no confirmed recent incidents for that exact period, say clearly that no verified reports were found for that timeframe instead of guessing or substituting old news."
     )
+    creator_profile_block = _build_creator_profile_block(now_ist)
     vibe_rule = PERSONALITIES.get((personality or "friendly").strip().lower(), PERSONALITIES["friendly"])
-    parts = [SYSTEM_PROMPT, GLOBAL_SAFETY_SYSTEM_RULE, live_date_rule, code_output_rule, study_widget_rule, answer_first_rule, lang_rule, vibe_rule]
+    parts = [SYSTEM_PROMPT, creator_profile_block, GLOBAL_SAFETY_SYSTEM_RULE, live_date_rule, code_output_rule, study_widget_rule, answer_first_rule, lang_rule, vibe_rule]
     mode_rule = CUSTOM_MODES.get((custom_mode or "general").strip().lower(), "")
     if mode_rule:
         parts.append(mode_rule)
