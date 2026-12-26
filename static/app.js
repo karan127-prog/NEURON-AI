@@ -1800,54 +1800,60 @@
         });
       };
 
+      const processLine = (rawLine) => {
+        const trimmed = rawLine.trim();
+        if (!trimmed) return;
+        let evt;
+        try {
+          evt = JSON.parse(trimmed);
+        } catch {
+          return;
+        }
+        if (evt.type === "chunk") {
+          const delta = evt.text || "";
+          if (delta) {
+            fullStreamText += delta;
+            if (liveSpeech) liveSpeech.pushText(delta);
+            const tokens = delta.match(/\S+\s*|\s+/g) || [delta];
+            for (const tok of tokens) wordQueue.push(tok);
+            kickTypewriter();
+          }
+        } else if (evt.type === "generated") {
+          assistantMsg.generatedFile = evt.file;
+          scheduleRender();
+        } else if (evt.type === "auto_memory") {
+          assistantMsg.sources = [...(assistantMsg.sources || []), `🧠 Saved: ${evt.fact.slice(0, 36)}`];
+          scheduleRender();
+        } else if (evt.type === "reminder") {
+          loadReminders();
+        } else if (evt.type === "done") {
+          assistantMsg.provider = evt.provider || state.provider;
+          assistantMsg.model = evt.model || "";
+          assistantMsg.sources = evt.sources || [];
+          assistantMsg.webSources = evt.web_sources || [];
+          assistantMsg.ttft_ms = evt.ttft_ms;
+          assistantMsg.elapsed_ms = evt.elapsed_ms;
+          if (typeof evt.guest_remaining === "number") {
+            state.guestRemaining = evt.guest_remaining;
+            updateGuestQuotaUI();
+          }
+        } else if (evt.type === "error") {
+          streamError = evt.detail || "Stream failed";
+        }
+      };
+
       while (true) {
         const { value, done } = await reader.read();
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
         buffer = lines.pop() || "";
+        for (const line of lines) processLine(line);
+      }
+      if (buffer.trim()) processLine(buffer);
 
-        for (const line of lines) {
-          const trimmed = line.trim();
-          if (!trimmed) continue;
-          let evt;
-          try {
-            evt = JSON.parse(trimmed);
-          } catch {
-            continue;
-          }
-          if (evt.type === "chunk") {
-            const delta = evt.text || "";
-            if (delta) {
-              fullStreamText += delta;
-              if (liveSpeech) liveSpeech.pushText(delta);
-              const tokens = delta.match(/\S+\s*|\s+/g) || [delta];
-              for (const tok of tokens) wordQueue.push(tok);
-              kickTypewriter();
-            }
-          } else if (evt.type === "generated") {
-            assistantMsg.generatedFile = evt.file;
-            scheduleRender();
-          } else if (evt.type === "auto_memory") {
-            assistantMsg.sources = [...(assistantMsg.sources || []), `🧠 Saved: ${evt.fact.slice(0, 36)}`];
-            scheduleRender();
-          } else if (evt.type === "reminder") {
-            loadReminders();
-          } else if (evt.type === "done") {
-            assistantMsg.provider = evt.provider || state.provider;
-            assistantMsg.model = evt.model || "";
-            assistantMsg.sources = evt.sources || [];
-            assistantMsg.webSources = evt.web_sources || [];
-            assistantMsg.ttft_ms = evt.ttft_ms;
-            assistantMsg.elapsed_ms = evt.elapsed_ms;
-            if (typeof evt.guest_remaining === "number") {
-              state.guestRemaining = evt.guest_remaining;
-              updateGuestQuotaUI();
-            }
-          } else if (evt.type === "error") {
-            streamError = evt.detail || "Stream failed";
-          }
-        }
+      if (!streamError && !fullStreamText && !assistantMsg.generatedFile) {
+        streamError = "No reply received from the server (connection closed early). Please retry — if you attached a photo, re-attach it and resend.";
       }
 
       if (streamError) {

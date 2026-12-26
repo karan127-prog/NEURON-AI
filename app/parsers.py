@@ -14,7 +14,7 @@ from docx.oxml.text.paragraph import CT_P
 from docx.table import Table
 from docx.text.paragraph import Paragraph
 from openpyxl import load_workbook
-from PIL import Image
+from PIL import Image, ImageOps
 from pypdf import PdfReader
 
 IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
@@ -329,22 +329,38 @@ def _parse_image(path: Path) -> Dict[str, Any]:
 
 def load_image_for_llm(path: Path) -> Tuple[bytes, str]:
     with Image.open(path) as img:
-        if img.mode in ("RGBA", "LA", "P"):
+        # Reduce decode memory drastically for large phone camera JPEGs on low-RAM servers
+        if (img.format or "").upper() == "JPEG":
+            try:
+                img.draft("RGB", (MAX_IMAGE_EDGE, MAX_IMAGE_EDGE))
+            except Exception:
+                pass
+        # Fix sideways/upside-down EXIF orientation from phone cameras so OCR/PNR reads upright
+        try:
+            img = ImageOps.exif_transpose(img)
+        except Exception:
+            pass
+
+        if img.mode in ("RGBA", "LA") or (img.mode == "P" and "transparency" in img.info):
+            rgba = img.convert("RGBA")
+            bg = Image.new("RGB", rgba.size, (255, 255, 255))
+            bg.paste(rgba, mask=rgba.split()[-1])
+            out_img = bg
+        elif img.mode != "RGB":
             out_img = img.convert("RGB")
         else:
-            out_img = img.copy()
+            out_img = img
 
         w, h = out_img.size
         max_side = max(w, h)
         if max_side > MAX_IMAGE_EDGE:
-            scale = MAX_IMAGE_EDGE / max_side
-            out_img = out_img.resize((int(w * scale), int(h * scale)), Image.Resampling.LANCZOS)
+            out_img.thumbnail((MAX_IMAGE_EDGE, MAX_IMAGE_EDGE), Image.Resampling.LANCZOS)
 
         buf = io.BytesIO()
         if path.suffix.lower() == ".png" and max_side <= 1200:
             out_img.save(buf, format="PNG", optimize=True)
             return buf.getvalue(), "image/png"
-        out_img.save(buf, format="JPEG", quality=88, optimize=True)
+        out_img.save(buf, format="JPEG", quality=86, optimize=True)
         return buf.getvalue(), "image/jpeg"
 
 

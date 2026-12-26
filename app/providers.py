@@ -465,10 +465,19 @@ def _prepare_gemini_contents(
     for f in attached_files:
         path = Path(f["stored_path"])
         if not path.exists():
+            if f.get("kind") == "image":
+                name = f.get("original_name") or "photo"
+                raise ProviderError(
+                    f"The attached image '{name}' is no longer on the server (it may have restarted). Please re-attach the photo and resend."
+                )
             continue
         if f.get("kind") == "image":
-            img_bytes, mime = load_image_for_llm(path)
-            current_parts.append(types.Part.from_bytes(data=img_bytes, mime_type=mime))
+            try:
+                img_bytes, mime = load_image_for_llm(path)
+                print(f"[NEURON] attached image {f.get('original_name')} ({len(img_bytes)//1024} KB, {mime})", flush=True)
+                current_parts.append(types.Part.from_bytes(data=img_bytes, mime_type=mime))
+            except Exception as e:
+                raise ProviderError(f"Could not process image '{f.get('original_name') or 'photo'}': {e}") from e
         elif f.get("kind") == "pdf" and f.get("is_scanned") and path.stat().st_size <= 15 * 1024 * 1024:
             current_parts.append(types.Part.from_bytes(data=path.read_bytes(), mime_type="application/pdf"))
 
