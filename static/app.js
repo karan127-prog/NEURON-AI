@@ -518,6 +518,146 @@
       .replace(/@@CODEBLOCK_(\d+)@@/g, (_, idx) => codeBlocks[Number(idx)] || "");
   }
 
+  function getQuickReplySuggestions(msg) {
+    const txt = String(msg.content || "");
+    const hasMath = /\$\$|\\frac|\\partial|\\int|\\sum|\\sin|\\cos|\\tan/.test(txt);
+    const hasCode = /```/.test(txt);
+    const hasFiles = Array.isArray(msg.sources) && msg.sources.length > 0;
+    if (hasMath) {
+      return [
+        { label: "Explain simpler", prompt: "Explain this step-by-step in simpler words." },
+        { label: "Practice question", prompt: "Give me one similar practice question with solution." },
+        { label: "Shorter", prompt: "Summarize the solution briefly." },
+      ];
+    }
+    if (hasCode) {
+      return [
+        { label: "Explain code", prompt: "Explain how this code works line by line." },
+        { label: "Find bugs", prompt: "Check this code for any edge cases or bugs." },
+        { label: "Optimize", prompt: "Can you make this code cleaner or faster?" },
+      ];
+    }
+    if (hasFiles) {
+      return [
+        { label: "Double-check", prompt: "Double-check your previous answer carefully against the attached file/photo." },
+        { label: "Short notes", prompt: "Make concise bullet-point short notes from this." },
+        { label: "Quiz me", prompt: "Create a 5-question multiple-choice quiz from this." },
+      ];
+    }
+    return [
+      { label: "Explain simpler", prompt: "Explain that in simpler words." },
+      { label: "Give example", prompt: "Give me a clear practical example." },
+      { label: "Shorter", prompt: "Make that shorter and more to the point." },
+    ];
+  }
+
+  function extractJsonBlock(md, langTag) {
+    const re = new RegExp("```" + langTag + "\\s*([\\s\\S]*?)```", "i");
+    const m = String(md || "").match(re);
+    if (!m) return null;
+    try {
+      const parsed = JSON.parse(m[1].trim());
+      return Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function attachStudyWidgets(row, content) {
+    if (!content) return;
+    const bubbleText = row.querySelector(".bubble-text");
+    if (!bubbleText) return;
+
+    // 1. Interactive Flip-Card Flashcards (```flashcards JSON array of {q, a})
+    const cards = extractJsonBlock(content, "flashcards");
+    if (cards && cards.length) {
+      const valid = cards.filter((c) => c && (c.q || c.front) && (c.a || c.back));
+      if (valid.length) {
+        const deck = document.createElement("div");
+        deck.className = "study-deck";
+        let cur = 0;
+        let flipped = false;
+        const renderCard = () => {
+          const item = valid[cur];
+          const q = item.q || item.front;
+          const a = item.a || item.back;
+          deck.innerHTML = `
+            <div class="study-deck-head">
+              <strong>🃏 Flashcards (${cur + 1} / ${valid.length})</strong>
+              <span>Tap card to flip</span>
+            </div>
+            <div class="flashcard-stage${flipped ? " flipped" : ""}" role="button" tabindex="0">
+              <div class="flashcard-side">${flipped ? "Answer" : "Question"}</div>
+              <div class="flashcard-text">${renderMarkdown(String(flipped ? a : q))}</div>
+            </div>
+            <div class="flashcard-nav">
+              <button type="button" class="btn btn-secondary btn-sm fc-prev" ${cur === 0 ? "disabled" : ""}>← Prev</button>
+              <button type="button" class="btn btn-secondary btn-sm fc-flip">${flipped ? "Show Question" : "Flip Card"}</button>
+              <button type="button" class="btn btn-secondary btn-sm fc-next" ${cur === valid.length - 1 ? "disabled" : ""}>Next →</button>
+            </div>
+          `;
+          const flipFn = () => { flipped = !flipped; renderCard(); };
+          deck.querySelector(".flashcard-stage").addEventListener("click", flipFn);
+          deck.querySelector(".fc-flip").addEventListener("click", flipFn);
+          deck.querySelector(".fc-prev")?.addEventListener("click", () => { if (cur > 0) { cur--; flipped = false; renderCard(); } });
+          deck.querySelector(".fc-next")?.addEventListener("click", () => { if (cur < valid.length - 1) { cur++; flipped = false; renderCard(); } });
+        };
+        renderCard();
+        bubbleText.appendChild(deck);
+        // Hide the raw JSON code block so UI stays sleek
+        bubbleText.querySelectorAll('pre code[data-lang="flashcards"]').forEach((el) => el.closest("pre")?.remove());
+      }
+    }
+
+    // 2. Interactive Multiple-Choice Quiz (```quiz JSON array of {q, options, answer, explanation})
+    const quiz = extractJsonBlock(content, "quiz");
+    if (quiz && quiz.length) {
+      const valid = quiz.filter((q) => q && q.q && Array.isArray(q.options) && q.options.length >= 2);
+      if (valid.length) {
+        const deck = document.createElement("div");
+        deck.className = "study-deck";
+        let score = 0;
+        let answered = 0;
+        const head = document.createElement("div");
+        head.className = "study-deck-head";
+        head.innerHTML = `<strong>🎓 Interactive Quiz (${valid.length} Qs)</strong><span class="quiz-score">Score: 0 / ${valid.length}</span>`;
+        deck.appendChild(head);
+        valid.forEach((item, qi) => {
+          const card = document.createElement("div");
+          card.className = "quiz-card";
+          const correctIdx = typeof item.answer === "number" ? item.answer : Math.max(0, item.options.indexOf(item.answer));
+          card.innerHTML = `
+            <div class="quiz-q">${qi + 1}. ${escapeHtml(item.q)}</div>
+            <div class="quiz-opts">${item.options.map((opt, oi) => `<button type="button" class="quiz-opt" data-oi="${oi}">${escapeHtml(String(opt))}</button>`).join("")}</div>
+            <div class="quiz-exp hidden"></div>
+          `;
+          const opts = card.querySelectorAll(".quiz-opt");
+          const expEl = card.querySelector(".quiz-exp");
+          opts.forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const chosen = Number(btn.dataset.oi);
+              answered++;
+              if (chosen === correctIdx) score++;
+              opts.forEach((b, bi) => {
+                b.disabled = true;
+                if (bi === correctIdx) b.classList.add("correct");
+                else if (bi === chosen && chosen !== correctIdx) b.classList.add("wrong");
+              });
+              if (item.explanation) {
+                expEl.textContent = item.explanation;
+                expEl.classList.remove("hidden");
+              }
+              head.querySelector(".quiz-score").textContent = `Score: ${score} / ${valid.length}`;
+            });
+          });
+          deck.appendChild(card);
+        });
+        bubbleText.appendChild(deck);
+        bubbleText.querySelectorAll('pre code[data-lang="quiz"]').forEach((el) => el.closest("pre")?.remove());
+      }
+    }
+  }
+
   function fileIcon(kind) {
     if (kind === "image") return "🖼️";
     if (kind === "pdf") return "📕";
@@ -1808,6 +1948,19 @@
         row.querySelector(".edit-btn").addEventListener("click", () => {
           if (state.busy) return;
           els.chatInput.value = msg.content;
+          // Restore any attached photos/files from the edited message right back into the composer!
+          if (Array.isArray(msg.fileIds) && msg.fileIds.length) {
+            for (const fid of msg.fileIds) {
+              if (state.files.some((f) => f.id === fid)) state.selectedFileIds.add(fid);
+            }
+          } else if (Array.isArray(msg.fileNames) && msg.fileNames.length) {
+            for (const nm of msg.fileNames) {
+              const found = state.files.find((f) => f.original_name === nm);
+              if (found) state.selectedFileIds.add(found.id);
+            }
+          }
+          renderFiles();
+          renderAttachedChips();
           els.chatInput.focus();
           els.chatInput.style.height = "auto";
           els.chatInput.style.height = `${Math.min(els.chatInput.scrollHeight, 180)}px`;
@@ -1859,10 +2012,25 @@
             </div>`
           : "";
 
+        const isLatestAssistant = !msg.streaming && !msg.isError && msg.content && idx === state.messages.length - 1;
+        const quickChips = isLatestAssistant ? getQuickReplySuggestions(msg) : [];
+        const quickChipsHtml = quickChips.length
+          ? `<div class="quick-replies">${quickChips
+              .map((q) => `<button type="button" class="quick-reply-chip" data-prompt="${escapeHtml(q.prompt)}">${escapeHtml(q.label)}</button>`)
+              .join("")}</div>`
+          : "";
+
         row.innerHTML = `
           <div class="avatar">N</div>
-          <div class="bubble" dir="auto"><div class="bubble-text">${bodyHtml}</div>${genHtml}${metaHtml}${actionsHtml}</div>
+          <div class="bubble" dir="auto"><div class="bubble-text">${bodyHtml}</div>${genHtml}${metaHtml}${actionsHtml}${quickChipsHtml}</div>
         `;
+        row.querySelectorAll(".quick-reply-chip").forEach((chip) => {
+          chip.addEventListener("click", () => {
+            if (state.busy) return;
+            sendMessage(chip.dataset.prompt || chip.textContent);
+          });
+        });
+        attachStudyWidgets(row, msg.content);
         row.querySelectorAll(".copy-code-btn").forEach((btn) => {
           btn.addEventListener("click", async () => {
             const code = btn.closest("pre")?.querySelector("code")?.textContent || "";
@@ -2687,6 +2855,36 @@
     if (state.user?.role !== "admin") return;
     els.adminFeedback.classList.add("hidden");
     try {
+      const analyticsRes = await fetch("/api/admin/analytics");
+      if (analyticsRes.ok) {
+        const an = await analyticsRes.json();
+        const kpiEl = document.getElementById("admin-kpi-grid");
+        if (kpiEl) {
+          kpiEl.innerHTML = [
+            [an.messages_today || 0, "Msgs Today"],
+            [an.active_users_today || 0, "Active Today"],
+            [an.total_users || 0, "Total Users"],
+            [an.persisted_blobs || 0, "Saved Files"],
+          ]
+            .map(([v, lbl]) => `<div class="db-stat"><strong>${v}</strong><span>${lbl}</span></div>`)
+            .join("");
+        }
+        const chartEl = document.getElementById("admin-usage-chart");
+        if (chartEl && Array.isArray(an.days)) {
+          const maxC = Math.max(1, ...an.days.map((d) => d.count || 0));
+          chartEl.innerHTML = an.days
+            .map((d) => {
+              const pct = Math.max(4, Math.round(((d.count || 0) / maxC) * 100));
+              return `<div class="auc-col" title="${escapeHtml(d.day)}: ${d.count || 0} messages">
+                <span class="auc-count">${d.count || 0}</span>
+                <div class="auc-bar-track"><div class="auc-bar" style="height:${pct}%"></div></div>
+                <span class="auc-label">${escapeHtml(d.label)}</span>
+              </div>`;
+            })
+            .join("");
+        }
+      }
+
       const dbRes = await fetch("/api/admin/db-stats");
       if (dbRes.ok) {
         const db = await dbRes.json();
@@ -2740,6 +2938,7 @@
                 : `
               <input type="number" min="0" max="10000" class="quota-input" value="${u.daily_limit || 0}" title="Daily message limit (0=unlimited)" />
               <button type="button" class="btn btn-secondary btn-sm quota-btn">Set</button>
+              <button type="button" class="btn btn-secondary btn-sm reset-lim-btn" title="Reset today's usage count">↻ Reset</button>
               <button type="button" class="btn btn-secondary btn-sm role-btn">${u.role === "admin" ? "Make User" : "Make Admin"}</button>
               <button type="button" class="btn btn-secondary btn-sm toggle-btn">${u.disabled ? "Enable" : "Disable"}</button>
               <button type="button" class="btn btn-secondary btn-sm del-btn" style="color:var(--danger);">Delete</button>
@@ -2751,6 +2950,18 @@
           row.querySelector(".quota-btn").addEventListener("click", () => {
             const val = parseInt(row.querySelector(".quota-input").value || "0", 10);
             updateAdminUser(u.username, { daily_limit: isNaN(val) ? 0 : val });
+          });
+          row.querySelector(".reset-lim-btn").addEventListener("click", async () => {
+            const rr = await fetch("/api/admin/reset-limits", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ username: u.username }),
+            });
+            if (rr.ok) {
+              els.adminFeedback.textContent = `Today's limit reset for @${u.username}.`;
+              els.adminFeedback.className = "settings-feedback ok";
+              loadAdminUsers();
+            }
           });
           row.querySelector(".role-btn").addEventListener("click", () =>
             updateAdminUser(u.username, { role: u.role === "admin" ? "user" : "admin" })
@@ -3429,6 +3640,81 @@
     renderChatHistory();
   });
 
+  document.getElementById("admin-reset-all-limits-btn")?.addEventListener("click", async () => {
+    if (!confirm("Reset today's message counts for ALL users?")) return;
+    const res = await fetch("/api/admin/reset-limits", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ all: true }),
+    });
+    if (res.ok) {
+      els.adminFeedback.textContent = "All users' limits reset for today!";
+      els.adminFeedback.className = "settings-feedback ok";
+      loadAdminUsers();
+    }
+  });
+
+  document.querySelectorAll(".study-preset").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      els.createMenu?.classList.add("hidden");
+      const mode = btn.dataset.study;
+      const prompts = {
+        quiz: 'Create a 5-question multiple-choice quiz based on this chat or attached file/photo. Return ONLY a brief title followed by a fenced ```quiz JSON array where each item has {"q","options","answer","explanation"} (answer is 0-based index).',
+        flashcards: 'Create 6 concise study flashcards from this chat or attached file/photo. Return ONLY a brief title followed by a fenced ```flashcards JSON array where each item has {"q","a"}.',
+        notes: "Create clean, exam-ready short notes with headings, bullet points, and key formulas from this chat or attached file/photo.",
+      };
+      const prompt = prompts[mode];
+      if (prompt) {
+        els.chatInput.value = prompt;
+        els.chatInput.focus();
+        els.chatInput.style.height = "auto";
+        els.chatInput.style.height = `${Math.min(els.chatInput.scrollHeight, 180)}px`;
+      }
+    });
+  });
+
+  const exportMathPdf = () => {
+    if (!state.messages.length) {
+      alert("Start a chat first to export it!");
+      return;
+    }
+    const chatTitle = state.chats.find((c) => c.id === state.activeChatId)?.title || "NEURON AI Chat";
+    const bodyHtml = state.messages
+      .filter((m) => !m.isError)
+      .map((m) => {
+        const who = m.role === "user" ? "You" : "NEURON AI";
+        const contentHtml = m.role === "user"
+          ? `<p>${escapeHtml(m.content || "").replace(/\n/g, "<br>")}</p>`
+          : renderMarkdown(m.content || "");
+        return `<section class="msg ${m.role}"><div class="who">${who}</div><div class="body">${contentHtml}</div></section>`;
+      })
+      .join("");
+    const win = window.open("", "_blank");
+    if (!win) {
+      exportActive("pdf");
+      return;
+    }
+    win.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>${escapeHtml(chatTitle)}</title>
+      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous">
+      <style>
+        body{font-family:system-ui,-apple-system,Segoe UI,sans-serif;max-width:780px;margin:28px auto;padding:0 20px;color:#111;line-height:1.55;}
+        h1.doc-title{font-size:20px;border-bottom:1.5px solid #222;padding-bottom:8px;margin-bottom:20px;}
+        .msg{margin-bottom:18px;padding:12px 14px;border:1px solid #e0e0e0;border-radius:10px;page-break-inside:avoid;}
+        .msg.user{background:#f5f5f5;}
+        .who{font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:.06em;color:#555;margin-bottom:6px;}
+        .katex-display{overflow-x:auto;padding:8px;background:#f8f8f8;border-radius:6px;}
+        pre{background:#f4f4f4;padding:10px;border-radius:6px;overflow-x:auto;font-size:12px;}
+        table{border-collapse:collapse;width:100%;margin:8px 0;}th,td{border:1px solid #ccc;padding:6px 8px;text-align:left;}
+        hr{border:none;border-top:1px solid #ddd;margin:12px 0;}
+        @media print{body{margin:0;padding:12px;}.msg{border-color:#ccc;}}
+      </style></head><body>
+      <h1 class="doc-title">${escapeHtml(chatTitle)} — NEURON AI</h1>
+      ${bodyHtml}
+      <script>setTimeout(()=>window.print(), 350);<\/script>
+      </body></html>`);
+    win.document.close();
+  };
+
   const exportActive = (fmt) => {
     if (!state.activeChatId) {
       alert("Start a chat first to export it!");
@@ -3445,7 +3731,7 @@
     a.remove();
   };
   els.exportMdBtn.addEventListener("click", () => exportActive("md"));
-  els.exportPdfBtn.addEventListener("click", () => exportActive("pdf"));
+  els.exportPdfBtn.addEventListener("click", exportMathPdf);
 
   els.lockChatBtn?.addEventListener("click", () => {
     if (state.activeChatId) lockChatById(state.activeChatId);

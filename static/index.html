@@ -17,7 +17,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=47" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=56" />
+  <link rel="stylesheet" href="/static/styles.css?v=57" />
 </head>
 <body>
   <!-- Subtle monochrome moving stars behind every chat (dark theme) -->
@@ -253,6 +253,9 @@
           <button type="button" class="create-pill" data-create="xlsx">📊 Create Excel</button>
           <button type="button" class="create-pill" data-create="pptx">📽️ Create PPT</button>
           <button type="button" class="create-pill" data-create="docx">📘 Create Word</button>
+          <button type="button" class="create-pill study-preset" data-study="quiz">🎓 Quiz Me</button>
+          <button type="button" class="create-pill study-preset" data-study="flashcards">🃏 Flashcards</button>
+          <button type="button" class="create-pill study-preset" data-study="notes">📝 Short Notes</button>
         </div>
 
         <div class="composer-box">
@@ -785,6 +788,15 @@
 
         <!-- Tab 5: Admin User Management & Encrypted Database -->
         <div id="tab-admin" class="tab-pane">
+          <div class="db-card">
+            <div class="section-head">
+              <strong>📊 Usage Analytics (7 Days · IST)</strong>
+              <button id="admin-reset-all-limits-btn" type="button" class="btn btn-secondary btn-sm">↻ Reset All Limits</button>
+            </div>
+            <div id="admin-kpi-grid" class="db-counts-grid"></div>
+            <div id="admin-usage-chart" class="admin-usage-chart" aria-label="7-day message chart"></div>
+          </div>
+
           <div id="admin-db-card" class="db-card">
             <div class="section-head">
               <strong>🔐 Encrypted SQLite Database</strong>
@@ -1021,6 +1033,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=58"></script>
+  <script src="/static/app.js?v=59"></script>
 </body>
 </html>

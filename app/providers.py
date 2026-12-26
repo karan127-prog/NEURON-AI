@@ -486,6 +486,15 @@ def _prepare_gemini_contents(
     current_parts: List[types.Part] = []
     for f in attached_files:
         path = Path(f["stored_path"])
+        if not path.exists() and f.get("id"):
+            try:
+                from app.db import db_get_file_blob
+                blob = db_get_file_blob(f["id"])
+                if blob:
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(blob)
+            except Exception:
+                pass
         if not path.exists():
             if f.get("kind") == "image":
                 if f.get("_is_context"):

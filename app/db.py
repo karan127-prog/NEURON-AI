@@ -378,6 +378,14 @@ def init_db() -> None:
                     FOREIGN KEY (owner) REFERENCES users(username) ON DELETE CASCADE
                 );
                 CREATE INDEX IF NOT EXISTS idx_pmsg_char ON personal_messages(character_id, created_at ASC);
+
+                CREATE TABLE IF NOT EXISTS file_blobs (
+                    file_id TEXT PRIMARY KEY,
+                    data_enc TEXT NOT NULL,
+                    size_bytes INTEGER NOT NULL DEFAULT 0,
+                    created_at INTEGER NOT NULL,
+                    FOREIGN KEY (file_id) REFERENCES files(id) ON DELETE CASCADE
+                );
                 """
             )
             # Safe additive schema upgrades for existing neuron.db / Postgres DBs
@@ -1368,9 +1376,119 @@ def db_delete_file(file_id: str) -> Optional[Dict[str, Any]]:
             if not row:
                 return None
             entry = _row_to_file_entry(row)
+            conn.execute("DELETE FROM file_blobs WHERE file_id=?", (file_id,))
             conn.execute("DELETE FROM files WHERE id=?", (file_id,))
             conn.commit()
             return entry
+        finally:
+            conn.close()
+
+
+MAX_DB_BLOB_BYTES = 8 * 1024 * 1024  # 8 MB cap per uploaded file for permanent encrypted DB persistence
+
+
+def db_save_file_blob(file_id: str, raw_bytes: bytes) -> bool:
+    if not raw_bytes or len(raw_bytes) > MAX_DB_BLOB_BYTES:
+        return False
+    enc = encrypt_text(base64.b64encode(raw_bytes).decode("ascii"))
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            conn.execute(
+                """
+                INSERT INTO file_blobs (file_id, data_enc, size_bytes, created_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(file_id) DO UPDATE SET data_enc=excluded.data_enc, size_bytes=excluded.size_bytes
+                """,
+                (file_id, enc, len(raw_bytes), int(time.time())),
+            )
+            conn.commit()
+            return True
+        finally:
+            conn.close()
+
+
+def db_get_file_blob(file_id: str) -> Optional[bytes]:
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            row = conn.execute("SELECT data_enc FROM file_blobs WHERE file_id=?", (file_id,)).fetchone()
+            if not row or not row["data_enc"]:
+                return None
+            b64 = decrypt_text(row["data_enc"])
+            if not b64:
+                return None
+            return base64.b64decode(b64.encode("ascii"))
+        except Exception:
+            return None
+        finally:
+            conn.close()
+
+
+def db_reset_usage_today(username: Optional[str] = None) -> int:
+    today = _today_key()
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            if username:
+                cur = conn.execute("DELETE FROM usage_logs WHERE username=? AND day_key=?", (username, today))
+            else:
+                cur = conn.execute("DELETE FROM usage_logs WHERE day_key=?", (today,))
+            conn.commit()
+            return int(getattr(cur, "rowcount", 0) or 0)
+        finally:
+            conn.close()
+
+
+def db_get_admin_analytics(days: int = 7) -> Dict[str, Any]:
+    days = max(3, min(30, int(days)))
+    ist_now = time.time() + (5 * 3600 + 30 * 60)
+    day_keys = [
+        time.strftime("%Y-%m-%d", time.gmtime(ist_now - (days - 1 - i) * 86400))
+        for i in range(days)
+    ]
+    day_labels = [
+        time.strftime("%a", time.gmtime(ist_now - (days - 1 - i) * 86400))
+        for i in range(days)
+    ]
+    today = day_keys[-1]
+    with _DB_LOCK:
+        conn = get_conn()
+        try:
+            counts_by_day: Dict[str, int] = {k: 0 for k in day_keys}
+            for row in conn.execute(
+                "SELECT day_key, COUNT(*) AS cnt FROM usage_logs WHERE day_key >= ? GROUP BY day_key",
+                (day_keys[0],),
+            ).fetchall():
+                dk = str(row["day_key"])
+                if dk in counts_by_day:
+                    counts_by_day[dk] = int(row["cnt"] or 0)
+            active_today = int(
+                conn.execute(
+                    "SELECT COUNT(DISTINCT username) FROM usage_logs WHERE day_key=?",
+                    (today,),
+                ).fetchone()[0]
+                or 0
+            )
+            total_users = int(conn.execute("SELECT COUNT(*) FROM users").fetchone()[0] or 0)
+            total_files = int(conn.execute("SELECT COUNT(*) FROM files").fetchone()[0] or 0)
+            total_blobs = int(conn.execute("SELECT COUNT(*) FROM file_blobs").fetchone()[0] or 0)
+            blob_bytes = int(
+                conn.execute("SELECT COALESCE(SUM(size_bytes), 0) FROM file_blobs").fetchone()[0] or 0
+            )
+            return {
+                "today_ist": today,
+                "messages_today": counts_by_day.get(today, 0),
+                "active_users_today": active_today,
+                "total_users": total_users,
+                "total_files": total_files,
+                "persisted_blobs": total_blobs,
+                "persisted_bytes": blob_bytes,
+                "days": [
+                    {"day": dk, "label": lbl, "count": counts_by_day.get(dk, 0)}
+                    for dk, lbl in zip(day_keys, day_labels)
+                ],
+            }
         finally:
             conn.close()
 

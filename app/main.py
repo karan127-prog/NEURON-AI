@@ -71,7 +71,11 @@ from app.db import (
     db_get_announcement,
     db_get_biometric_cred,
     db_get_creator,
+    db_get_admin_analytics,
     db_get_file,
+    db_get_file_blob,
+    db_reset_usage_today,
+    db_save_file_blob,
     db_get_generated,
     db_get_chat,
     db_get_memories,
@@ -673,14 +677,14 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.5.3"
-APP_UPDATE_NOTES = "No more 11-second cutoffs on long answers, gemini-3.5-flash-lite default for everyone, auto-continue on interruptions, and IST midnight limit resets!"
+APP_VERSION = "3.6.0"
+APP_UPDATE_NOTES = "Permanent photo/file storage, quick-reply chips, math-ready PDF export, edit-with-photo, Admin analytics + limit reset, and Student Quiz/Flashcards!"
 APP_CHANGELOG = [
-    "Raised Gemini streaming timeout from 11s to 180s with 45s idle-stall detection — long answers (like Q1–Q12 math sheets) keep streaming as long as they're actively generating!",
-    "Added seamless auto-continue (up to 2 retries) if a connection drops mid-answer so you get the full reply in one bubble.",
-    "Set gemini-3.5-flash-lite as the default model for both text and image chats (fast, higher quota, paired with dual-view OCR enhancement).",
-    "Daily user message limits now reset at 12:00 AM IST every night; Admin accounts are always unlimited and excluded from usage counts.",
-    "Added automatic Groq fallback when Gemini hits temporary rate limits (if GROQ_API_KEY is configured).",
+    "Permanent encrypted photo & file storage (<= 8 MB saved in DB) — uploaded photos stay visible forever even after Render restarts/redeploys.",
+    "Smart quick-reply chips below every AI reply (Explain simpler, Give example, Step-by-step, Quiz me, etc.).",
+    "Math-ready PDF Export with full KaTeX equations, headings, dividers & tables, plus Edit Message keeps attached photos intact.",
+    "Admin Analytics dashboard (7-day message chart, KPI cards, storage stats) + 1-click Reset Today's Limits (per user or all users).",
+    "Student / Exam Power Mode: interactive Flip-Card Flashcards & Multiple-Choice Quiz inside chat (with instant score), plus Short Notes preset.",
 ]
 
 
@@ -1018,6 +1022,29 @@ def api_set_user_api_key(
 @app.get("/api/admin/users")
 def api_admin_list_users(admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
     return {"users": list_all_users()}
+
+
+class AdminResetLimitsRequest(BaseModel):
+    username: Optional[str] = None
+    all: bool = False
+
+
+@app.get("/api/admin/analytics")
+def api_admin_analytics(admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+    return db_get_admin_analytics(days=7)
+
+
+@app.post("/api/admin/reset-limits")
+def api_admin_reset_limits(
+    payload: AdminResetLimitsRequest,
+    admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    target = None if payload.all else ((payload.username or "").strip().lower() or None)
+    if not payload.all and not target:
+        raise HTTPException(status_code=400, detail="Specify username or all=true.")
+    cleared = db_reset_usage_today(target)
+    log_event(admin["username"], "reset_limits", f"target={target or 'ALL'} cleared={cleared}")
+    return {"ok": True, "target": target or "ALL", "cleared": cleared}
 
 
 @app.get("/api/admin/db-stats")
@@ -1509,6 +1536,8 @@ async def api_upload_file(file: UploadFile = File(...), user: Dict[str, Any] = D
     }
 
     db_insert_file(entry)
+    # Persist encrypted file bytes in DB (<= 8 MB) so photos/PDFs survive Render redeploys & restarts forever!
+    db_save_file_blob(file_id, content)
     log_event(user["username"], "upload_file", original_name)
     return {"file": _public_file_meta(entry), "preview": entry.get("preview", "")}
 
@@ -1524,15 +1553,29 @@ def api_preview_file(file_id: str, user: Dict[str, Any] = Depends(require_user))
     }
 
 
+def _hydrate_file_if_missing(entry: Dict[str, Any]) -> Path:
+    p = Path(entry["stored_path"])
+    if p.exists():
+        return p
+    blob = db_get_file_blob(entry["id"])
+    if blob:
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(blob)
+        except Exception:
+            pass
+    return p
+
+
 @app.get("/api/files/{file_id}/raw")
 def api_raw_image(file_id: str, user: Dict[str, Any] = Depends(require_user)) -> FileResponse:
     entry = db_get_file(file_id)
     if not entry or not _can_access_entry(entry, user) or entry.get("kind") != "image":
         raise HTTPException(status_code=404, detail="Image not found.")
-    p = Path(entry["stored_path"])
+    p = _hydrate_file_if_missing(entry)
     if not p.exists():
         raise HTTPException(status_code=404, detail="Image file missing on disk.")
-    return FileResponse(p, media_type=entry.get("mime_type", "image/png"))
+    return FileResponse(p, media_type=entry.get("mime_type", "image/png"), headers={"Cache-Control": "private, max-age=86400"})
 
 
 @app.delete("/api/files/{file_id}")
