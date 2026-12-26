@@ -31,6 +31,7 @@ from reportlab.platypus import (
     HRFlowable,
     ListFlowable,
     ListItem,
+    PageBreak,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -114,15 +115,46 @@ def extract_json_object(raw: str) -> Dict[str, Any]:
     raise ValueError("The AI did not return valid structured JSON for file creation.")
 
 
-def build_spec_prompt(kind: str, user_request: str, language_label: str) -> str:
+def extract_requested_page_count(user_request: str) -> Optional[int]:
+    """Detect requested page/slide count from English or Hinglish prompts (clamped 1..40)."""
+    text = (user_request or "").lower()
+    patterns = [
+        r"\b(\d{1,2})\s*[- ]?\s*(?:pages?|pgs?|pg|panna|panne|slides?|sheets?)\b",
+        r"\b(?:of|with|about|around|min|minimum|at\s+least|exact|exactly)\s+(\d{1,2})\s*(?:pages?|pgs?|slides?)\b",
+        r"\b(\d{1,2})\s*(?:page|pg|slide)\s*(?:ka|ki|ke|wala|wali)\b",
+    ]
+    for pat in patterns:
+        m = re.search(pat, text)
+        if m:
+            n = int(m.group(1))
+            if 1 <= n <= 40:
+                return n
+    return None
+
+
+def build_spec_prompt(kind: str, user_request: str, language_label: str, target_count: Optional[int] = None) -> str:
+    if target_count is None:
+        target_count = extract_requested_page_count(user_request)
+
     if kind == "pdf" or kind == "docx":
+        if target_count:
+            count_rule = (
+                f"- **CRITICAL PAGE COUNT REQUIREMENT**: The user explicitly asked for **{target_count} pages**. "
+                f"You MUST include **EXACTLY {target_count} distinct sections** in the `sections` array (1 rich full-page topic per section). "
+                "Do NOT return fewer than "
+                f"{target_count} sections! Each section should be rich and substantial (2–3 detailed paragraphs + 4–6 meaningful bullets + a helpful table where relevant, ~220–300 words per section) so every page feels complete and valuable."
+            )
+            page_break_line = '  "page_break_each": true,\n'
+        else:
+            count_rule = "- Include 4 to 7 rich, genuinely useful sections with real facts and helpful details."
+            page_break_line = ""
         return f"""Create a rich, accurate, well-structured document specification for the user's request.
 Return ONLY valid JSON (no markdown fences, no commentary) matching this exact schema:
 {{
   "title": "Document Title",
   "subtitle": "Short subtitle or author/date line",
   "filename": "short_snake_case_name",
-  "sections": [
+{page_break_line}  "sections": [
     {{
       "heading": "Section Heading",
       "paragraphs": ["Well-written paragraph 1.", "Paragraph 2 if helpful."],
@@ -137,7 +169,7 @@ Return ONLY valid JSON (no markdown fences, no commentary) matching this exact s
 }}
 Rules:
 - Omit "table" if a section doesn't need a table; omit "bullets" if not needed.
-- Include 4 to 7 rich, genuinely useful sections with real facts and helpful details.
+{count_rule}
 - Write prose in {language_label} (keep JSON keys in English). Note: for PDF non-Latin scripts may show boxes if fonts lack glyphs, so prefer clean English or Roman-script Hinglish for PDF when possible unless asked otherwise.
 - User request: {user_request}"""
 
@@ -168,6 +200,15 @@ Rules:
 - User request: {user_request}"""
 
     if kind == "pptx":
+        if target_count:
+            content_slides = max(1, target_count - 1)  # +1 cover title slide = exact target_count total slides!
+            slide_rule = (
+                f"- **CRITICAL SLIDE COUNT REQUIREMENT**: The user explicitly asked for **{target_count} slides/pages**. "
+                f"Because 1 cover title slide is added automatically, you MUST include **EXACTLY {content_slides} slides** in the `slides` array "
+                f"(so total deck size = {target_count} slides). Do NOT return fewer than {content_slides} slides!"
+            )
+        else:
+            slide_rule = "- Include 6 to 9 well-paced slides (Overview/Agenda, core ideas, examples/data, challenges/tips, Key Takeaways / Conclusion)."
         return f"""Create an engaging, modern PowerPoint slide deck specification for the user's request.
 Return ONLY valid JSON (no markdown fences, no commentary) matching this exact schema:
 {{
@@ -184,7 +225,7 @@ Return ONLY valid JSON (no markdown fences, no commentary) matching this exact s
   "summary": "1-2 friendly sentences summarizing the presentation"
 }}
 Rules:
-- Include 6 to 9 well-paced slides (Overview/Agenda, core ideas, examples/data, challenges/tips, Key Takeaways / Conclusion).
+{slide_rule}
 - Keep every bullet punchy and presentation-ready (not giant essays).
 - Write slide text in {language_label} (keep JSON keys in English).
 - User request: {user_request}"""
@@ -277,7 +318,11 @@ def create_pdf_file(spec: Dict[str, Any], out_path: Path) -> None:
     story.append(banner)
     story.append(Spacer(1, 14))
 
-    for sec in spec.get("sections") or []:
+    page_break_each = bool(spec.get("page_break_each"))
+    sections_list = list(spec.get("sections") or [])
+    for s_idx, sec in enumerate(sections_list):
+        if page_break_each and s_idx > 0:
+            story.append(PageBreak())
         heading = str(sec.get("heading") or "").strip()
         if heading:
             story.append(Paragraph(_xml_escape(heading), h2_style))
@@ -374,7 +419,11 @@ def create_docx_file(spec: Dict[str, Any], out_path: Path) -> None:
 
     doc.add_paragraph()
 
-    for sec in spec.get("sections") or []:
+    page_break_each = bool(spec.get("page_break_each"))
+    sections_list = list(spec.get("sections") or [])
+    for s_idx, sec in enumerate(sections_list):
+        if page_break_each and s_idx > 0:
+            doc.add_page_break()
         heading = str(sec.get("heading") or "").strip()
         if heading:
             hp = doc.add_heading(heading, level=1)

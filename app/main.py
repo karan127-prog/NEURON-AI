@@ -119,6 +119,7 @@ from app.generators import (
     create_xlsx_file,
     detect_creation_intent,
     extract_json_object,
+    extract_requested_page_count,
     register_generated_file,
 )
 from app.parsers import SUPPORTED_EXTENSIONS, parse_file, select_relevant_context
@@ -364,6 +365,7 @@ def _run_generation(
             "provider": used_provider,
         }
 
+    target_count = extract_requested_page_count(prompt)
     doc_context, _ = select_relevant_context(attached_files, prompt, max_total_chars=30000)
     if chat_ctx:
         doc_context = (
@@ -372,7 +374,7 @@ def _run_generation(
             "STRICTLY from this conversation context — do NOT invent an unrelated topic like a NEURON AI guide!):\n\n"
             f"{chat_ctx}\n\n---\n\n{doc_context}"
         ).strip()
-    spec_prompt = build_spec_prompt(kind, prompt, lang_label)
+    spec_prompt = build_spec_prompt(kind, prompt, lang_label, target_count=target_count)
     res = generate_reply(
         provider=provider,
         model=model,
@@ -388,6 +390,55 @@ def _run_generation(
     )
 
     spec = extract_json_object(res["reply"])
+    # Enforce exact requested page/slide count with 1 automatic continuation call if the model came up short!
+    if kind in ("pdf", "docx") and target_count:
+        spec["page_break_each"] = True
+        secs = list(spec.get("sections") or [])
+        if 0 < len(secs) < target_count:
+            missing = target_count - len(secs)
+            existing_heads = ", ".join(str(s.get("heading") or "") for s in secs[:15])
+            cont_prompt = (
+                f"Generate {missing} MORE distinct, rich sections to complete a {target_count}-page {kind.upper()} document on '{spec.get('title') or prompt}'. "
+                f"Do NOT repeat these existing headings: {existing_heads}. "
+                f"Return ONLY valid JSON: {{\"sections\": [{{\"heading\":\"...\",\"paragraphs\":[\"...\"],\"bullets\":[\"...\"]}}]}} with EXACTLY {missing} rich sections in {lang_label}."
+            )
+            try:
+                cont_res = generate_reply(
+                    provider=provider, model=model, message=cont_prompt, history=[], doc_context=doc_context,
+                    attached_files=[], speed_mode="fast", web_search=False, language="en", personality="concise",
+                    api_key_override=db_get_user_gemini_key(owner) if owner else "",
+                )
+                cont_spec = extract_json_object(cont_res["reply"])
+                extra_secs = list(cont_spec.get("sections") or [])
+                if extra_secs:
+                    secs.extend(extra_secs[:missing])
+                    spec["sections"] = secs
+            except Exception:
+                pass
+    elif kind == "pptx" and target_count:
+        needed_content = max(1, target_count - 1)
+        slides = list(spec.get("slides") or [])
+        if 0 < len(slides) < needed_content:
+            missing = needed_content - len(slides)
+            existing_titles = ", ".join(str(s.get("title") or "") for s in slides[:15])
+            cont_prompt = (
+                f"Generate {missing} MORE distinct slides to complete a {target_count}-slide presentation on '{spec.get('title') or prompt}'. "
+                f"Do NOT repeat these existing slide titles: {existing_titles}. "
+                f"Return ONLY valid JSON: {{\"slides\": [{{\"title\":\"...\",\"bullets\":[\"...\"],\"notes\":\"...\"}}]}} with EXACTLY {missing} slides in {lang_label}."
+            )
+            try:
+                cont_res = generate_reply(
+                    provider=provider, model=model, message=cont_prompt, history=[], doc_context=doc_context,
+                    attached_files=[], speed_mode="fast", web_search=False, language="en", personality="concise",
+                    api_key_override=db_get_user_gemini_key(owner) if owner else "",
+                )
+                cont_spec = extract_json_object(cont_res["reply"])
+                extra_slides = list(cont_spec.get("slides") or [])
+                if extra_slides:
+                    slides.extend(extra_slides[:missing])
+                    spec["slides"] = slides
+            except Exception:
+                pass
     title = str(spec.get("title") or prompt[:50]).strip()
     ext = KIND_META[kind]["ext"]
     filename = f"{_safe_slug(spec.get('filename') or title, 'neuron_' + kind)}{ext}"
@@ -706,11 +757,11 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.6.4"
-APP_UPDATE_NOTES = "Short commands like 'into a pdf', 'as ppt', 'pdf me', and 'convert to pdf' now automatically create real downloadable files!"
+APP_VERSION = "3.6.5"
+APP_UPDATE_NOTES = "Exact page/slide counts for PDF, Word, and PPT generation (asking for 10 pages now actually generates 10 rich pages)!"
 APP_CHANGELOG = [
-    "Natural short requests ('into a pdf', 'as a pdf', 'pdf me', 'iska pdf', 'convert to ppt', 'save as excel', etc.) now automatically generate real downloadable files from the active chat.",
-    "NEURON AI will no longer claim it cannot generate downloadable PDF/document links.",
+    "PDF, Word (.docx), and PowerPoint (.pptx) now detect requested page/slide counts (English & Hinglish, e.g. '10 page pdf', '10 slides', '10 page ka') and enforce them with page breaks per section.",
+    "If the AI returns fewer pages/slides than requested, NEURON AI automatically generates the missing sections/slides so you get the exact count requested.",
 ]
 
 
