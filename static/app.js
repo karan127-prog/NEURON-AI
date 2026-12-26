@@ -2261,6 +2261,7 @@
 
     let typeTimer = null;
     let audioReleaseFallback = null;
+    let onVisChange = null;
     try {
       const res = await fetch("/api/chat/stream", {
         method: "POST",
@@ -2317,10 +2318,43 @@
           }, 1800)
         : null;
 
+      const flushQueuedWords = () => {
+        if (typeTimer) {
+          clearTimeout(typeTimer);
+          typeTimer = null;
+        }
+        if (wordQueue.length) {
+          assistantMsg.content += wordQueue.splice(0, wordQueue.length).join("");
+          updateStreamingBubble(assistantIdx, assistantMsg);
+        }
+        if (streamFinished) {
+          typewriterDone = true;
+          delete assistantMsg.streaming;
+        }
+      };
+
+      onVisChange = () => {
+        // When user switches to YouTube or another tab, browsers throttle setTimeout — flush immediately so generation NEVER pauses!
+        if (document.hidden) {
+          audioStarted = true;
+          flushQueuedWords();
+        }
+      };
+      document.addEventListener("visibilitychange", onVisChange);
+
       const kickTypewriter = () => {
+        if (document.hidden) {
+          audioStarted = true;
+          flushQueuedWords();
+          return;
+        }
         if (typeTimer || !audioStarted) return;
         const step = () => {
           typeTimer = null;
+          if (document.hidden) {
+            flushQueuedWords();
+            return;
+          }
           if (!wordQueue.length) {
             if (streamFinished) {
               typewriterDone = true;
@@ -2432,7 +2466,9 @@
       }
       streamFinished = true;
       if (liveSpeech) liveSpeech.flush();
-      if (!audioStarted) {
+      if (document.hidden) {
+        flushQueuedWords();
+      } else if (!audioStarted) {
         // Wait at most 1.8s fallback timer; kick typewriter when ready
         kickTypewriter();
       } else if (!wordQueue.length && !typeTimer) {
@@ -2440,16 +2476,21 @@
       } else {
         kickTypewriter();
       }
-      // Wait for word-by-word animation to finish before releasing busy flag cleanly
-      if (!typewriterDone && !assistantMsg.isError) {
+      // Wait for word-by-word animation to finish before releasing busy flag cleanly (skips immediately if tab is hidden!)
+      if (!typewriterDone && !assistantMsg.isError && !document.hidden) {
         await new Promise((resolve) => {
           const check = () => {
-            if (typewriterDone || !state.abortCtrl) resolve();
-            else setTimeout(check, 60);
+            if (typewriterDone || !state.abortCtrl || document.hidden) {
+              if (document.hidden) flushQueuedWords();
+              resolve();
+            } else {
+              setTimeout(check, 60);
+            }
           };
           check();
         });
       }
+      document.removeEventListener("visibilitychange", onVisChange);
       if (audioReleaseFallback) clearTimeout(audioReleaseFallback);
       if (typeTimer) clearTimeout(typeTimer);
       delete assistantMsg.streaming;
@@ -2469,6 +2510,7 @@
         });
       }
     } finally {
+      if (typeof onVisChange === "function") document.removeEventListener("visibilitychange", onVisChange);
       if (audioReleaseFallback) clearTimeout(audioReleaseFallback);
       if (typeTimer) clearTimeout(typeTimer);
       state.abortCtrl = null;

@@ -757,11 +757,10 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.6.5"
-APP_UPDATE_NOTES = "Exact page/slide counts for PDF, Word, and PPT generation (asking for 10 pages now actually generates 10 rich pages)!"
+APP_VERSION = "3.6.6"
+APP_UPDATE_NOTES = "Generation keeps running smoothly in the background when you switch to YouTube or other tabs!"
 APP_CHANGELOG = [
-    "PDF, Word (.docx), and PowerPoint (.pptx) now detect requested page/slide counts (English & Hinglish, e.g. '10 page pdf', '10 slides', '10 page ka') and enforce them with page breaks per section.",
-    "If the AI returns fewer pages/slides than requested, NEURON AI automatically generates the missing sections/slides so you get the exact count requested.",
+    "Switching away to YouTube or another browser tab no longer pauses answer generation — queued & incoming words flush immediately in the background so your full reply is ready when you return.",
 ]
 
 
