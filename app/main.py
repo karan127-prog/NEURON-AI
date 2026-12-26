@@ -390,17 +390,56 @@ def _run_generation(
     )
 
     spec = extract_json_object(res["reply"])
-    # Enforce exact requested page/slide count with 1 automatic continuation call if the model came up short!
+    # For PDF/Word: flow NATURALLY with ZERO artificial half-empty page breaks!
+    # Keep generating rich additional sections (code examples, tables, tips, solved Qs) until actual PDF page count >= target_count!
     if kind in ("pdf", "docx") and target_count:
-        spec["page_break_each"] = True
+        spec["page_break_each"] = False
         secs = list(spec.get("sections") or [])
-        if 0 < len(secs) < target_count:
-            missing = target_count - len(secs)
-            existing_heads = ", ".join(str(s.get("heading") or "") for s in secs[:15])
+        target_min_words = target_count * 380
+
+        def _count_spec_words(sec_list: List[Dict[str, Any]]) -> int:
+            total = 0
+            for s in sec_list:
+                total += len(str(s.get("heading") or "").split())
+                for p in (s.get("paragraphs") or []):
+                    total += len(str(p).split())
+                for b in (s.get("bullets") or []):
+                    total += len(str(b).split())
+                total += len(str(s.get("code") or "").split())
+                total += len(str(s.get("tip") or "").split())
+                tbl = s.get("table")
+                if isinstance(tbl, dict):
+                    for r in (tbl.get("rows") or []):
+                        total += sum(len(str(c).split()) for c in r)
+            return total
+
+        for _round in range(3):
+            if _count_spec_words(secs) >= target_min_words:
+                break
+            if kind == "pdf":
+                try:
+                    from pypdf import PdfReader
+                    probe_p = GENERATED_DIR / f"_probe_{unique_tag}.pdf"
+                    create_pdf_file({**spec, "sections": secs, "page_break_each": False}, probe_p)
+                    actual_pages = len(PdfReader(str(probe_p)).pages)
+                    probe_p.unlink(missing_ok=True)
+                    if actual_pages >= target_count:
+                        break
+                    pages_left = target_count - actual_pages
+                except Exception:
+                    pages_left = max(2, int((target_min_words - _count_spec_words(secs)) / 380))
+            else:
+                pages_left = max(2, int((target_min_words - _count_spec_words(secs)) / 380))
+
+            add_n = max(2, min(6, pages_left + 1))
+            existing_heads = ", ".join(str(s.get("heading") or "") for s in secs[:25])
             cont_prompt = (
-                f"Generate {missing} MORE distinct, rich sections to complete a {target_count}-page {kind.upper()} document on '{spec.get('title') or prompt}'. "
+                f"Add {add_n} MORE deeply detailed, textbook-quality sections for the {target_count}-page {kind.upper()} on "
+                f"'{spec.get('title') or prompt}' so every page is genuinely FULL (no filler, no fluff). "
+                f"Cover deeper subtopics, worked examples, code snippets, comparison tables, solved exam Q&As, common mistakes, and revision checklists. "
                 f"Do NOT repeat these existing headings: {existing_heads}. "
-                f"Return ONLY valid JSON: {{\"sections\": [{{\"heading\":\"...\",\"paragraphs\":[\"...\"],\"bullets\":[\"...\"]}}]}} with EXACTLY {missing} rich sections in {lang_label}."
+                f"Each section MUST have: 3 rich paragraphs + 5-7 detailed bullets + a `code` example (if technical) + a 4-6 row `table` + a `tip`. "
+                f"Return ONLY valid JSON: {{\"sections\": [...]}} in {lang_label}."
             )
             try:
                 cont_res = generate_reply(
@@ -410,11 +449,13 @@ def _run_generation(
                 )
                 cont_spec = extract_json_object(cont_res["reply"])
                 extra_secs = list(cont_spec.get("sections") or [])
-                if extra_secs:
-                    secs.extend(extra_secs[:missing])
-                    spec["sections"] = secs
+                if not extra_secs:
+                    break
+                secs.extend(extra_secs)
+                spec["sections"] = secs
             except Exception:
-                pass
+                break
+        spec["sections"] = secs
     elif kind == "pptx" and target_count:
         needed_content = max(1, target_count - 1)
         slides = list(spec.get("slides") or [])
@@ -757,10 +798,12 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.6.6"
-APP_UPDATE_NOTES = "Generation keeps running smoothly in the background when you switch to YouTube or other tabs!"
+APP_VERSION = "3.6.7"
+APP_UPDATE_NOTES = "Dense, naturally flowing full pages in PDF & Word docs (zero giant blank gaps) with shaded code blocks & exam tip boxes!"
 APP_CHANGELOG = [
-    "Switching away to YouTube or another browser tab no longer pauses answer generation — queued & incoming words flush immediately in the background so your full reply is ready when you return.",
+    "Removed artificial page breaks after short sections in PDF & Word — content now flows naturally so EVERY page is genuinely packed and full!",
+    "For N-page PDF/Word requests, NEURON AI measures real page count and automatically adds rich deeper sections (code examples, tables, worked Q&As, tips) in multiple batches until the document genuinely fills N pages.",
+    "Added crisp shaded code snippet boxes and cyan Key Takeaway / Exam Tip callouts inside PDF and Word documents.",
 ]
 
 

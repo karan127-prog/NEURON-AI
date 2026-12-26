@@ -138,17 +138,19 @@ def build_spec_prompt(kind: str, user_request: str, language_label: str, target_
 
     if kind == "pdf" or kind == "docx":
         if target_count:
+            # Generate richly filled content that naturally fills ~N real pages without artificial half-empty page breaks!
+            target_sections = max(target_count, int(round(target_count * 1.4)))
             count_rule = (
-                f"- **CRITICAL PAGE COUNT REQUIREMENT**: The user explicitly asked for **{target_count} pages**. "
-                f"You MUST include **EXACTLY {target_count} distinct sections** in the `sections` array (1 rich full-page topic per section). "
-                "Do NOT return fewer than "
-                f"{target_count} sections! Each section should be rich and substantial (2–3 detailed paragraphs + 4–6 meaningful bullets + a helpful table where relevant, ~220–300 words per section) so every page feels complete and valuable."
+                f"- **CRITICAL FULL-PAGE DENSITY REQUIREMENT**: The user asked for **{target_count} FULL, dense pages** (NO blank half-pages!). "
+                f"Generate rich, textbook-quality content with **at least {min(target_sections, 8)} deep sections in this batch** (each section ~350–450 words: "
+                "3–4 detailed explanatory paragraphs + 6–8 substantive bullet points + a concrete `code` snippet if technical + a rich 4–6 row `table` + a short `tip` exam/key takeaway). "
+                "Write genuinely helpful, detailed examples — never short 1-line placeholders!"
             )
-            page_break_line = '  "page_break_each": true,\n'
-        else:
-            count_rule = "- Include 4 to 7 rich, genuinely useful sections with real facts and helpful details."
             page_break_line = ""
-        return f"""Create a rich, accurate, well-structured document specification for the user's request.
+        else:
+            count_rule = "- Include 5 to 8 rich, genuinely useful sections with real explanations, examples, bullets, and tables where helpful."
+            page_break_line = ""
+        return f"""Create a rich, accurate, textbook-quality document specification for the user's request.
 Return ONLY valid JSON (no markdown fences, no commentary) matching this exact schema:
 {{
   "title": "Document Title",
@@ -157,18 +159,20 @@ Return ONLY valid JSON (no markdown fences, no commentary) matching this exact s
 {page_break_line}  "sections": [
     {{
       "heading": "Section Heading",
-      "paragraphs": ["Well-written paragraph 1.", "Paragraph 2 if helpful."],
-      "bullets": ["Key point 1", "Key point 2"],
+      "paragraphs": ["Detailed paragraph 1 (3-5 sentences).", "Detailed paragraph 2 with clear real-world example."],
+      "bullets": ["Detailed point 1", "Detailed point 2", "Detailed point 3", "Detailed point 4"],
+      "code": "optional short code example (plain string, use \\n for newlines)",
       "table": {{
         "headers": ["Col 1", "Col 2"],
-        "rows": [["Val 1", "Val 2"]]
-      }}
+        "rows": [["Val 1", "Val 2"], ["Val 3", "Val 4"]]
+      }},
+      "tip": "Optional 1-2 sentence exam tip or key takeaway"
     }}
   ],
   "summary": "1-2 friendly sentences explaining what was created"
 }}
 Rules:
-- Omit "table" if a section doesn't need a table; omit "bullets" if not needed.
+- Omit "table", "code", or "tip" only when genuinely not relevant for that section.
 {count_rule}
 - Write prose in {language_label} (keep JSON keys in English). Note: for PDF non-Latin scripts may show boxes if fonts lack glyphs, so prefer clean English or Roman-script Hinglish for PDF when possible unless asked otherwise.
 - User request: {user_request}"""
@@ -337,6 +341,35 @@ def create_pdf_file(spec: Dict[str, Any], out_path: Path) -> None:
         if bullets:
             items = [ListItem(Paragraph(_xml_escape(b), bullet_style), leftIndent=14) for b in bullets]
             story.append(ListFlowable(items, bulletType="bullet", start="•", bulletColor=colors.HexColor("#0284c7")))
+            story.append(Spacer(1, 5))
+
+        code_txt = str(sec.get("code") or "").strip()
+        if code_txt:
+            code_style = ParagraphStyle(
+                "NeuronCode",
+                parent=body_style,
+                fontName="Courier",
+                fontSize=8.6,
+                leading=12,
+                textColor=colors.HexColor("#0f172a"),
+                spaceAfter=0,
+            )
+            code_html = _xml_escape(code_txt).replace("\n", "<br/>").replace("  ", "&nbsp;&nbsp;")
+            code_tbl = Table([[Paragraph(code_html, code_style)]], colWidths=[doc.width])
+            code_tbl.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#f1f5f9")),
+                        ("LINEBEFORE", (0, 0), (0, -1), 3, colors.HexColor("#0f172a")),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                        ("TOPPADDING", (0, 0), (-1, -1), 7),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+                    ]
+                )
+            )
+            story.append(Spacer(1, 4))
+            story.append(code_tbl)
             story.append(Spacer(1, 6))
 
         tbl = sec.get("table")
@@ -359,15 +392,37 @@ def create_pdf_file(spec: Dict[str, Any], out_path: Path) -> None:
                         ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#cbd5e1")),
                         ("LEFTPADDING", (0, 0), (-1, -1), 8),
                         ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-                        ("TOPPADDING", (0, 0), (-1, -1), 6),
-                        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                        ("TOPPADDING", (0, 0), (-1, -1), 5),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
                         ("VALIGN", (0, 0), (-1, -1), "TOP"),
                     ]
                 )
             )
-            story.append(Spacer(1, 6))
+            story.append(Spacer(1, 5))
             story.append(rl_table)
-            story.append(Spacer(1, 10))
+            story.append(Spacer(1, 7))
+
+        tip_txt = str(sec.get("tip") or "").strip()
+        if tip_txt:
+            tip_style = ParagraphStyle(
+                "NeuronTip", parent=body_style, fontSize=9.2, leading=13.5, textColor=colors.HexColor("#0f172a"), spaceAfter=0
+            )
+            tip_tbl = Table([[Paragraph(f"<b>Key Takeaway / Exam Tip:</b> {_xml_escape(tip_txt)}", tip_style)]], colWidths=[doc.width])
+            tip_tbl.setStyle(
+                TableStyle(
+                    [
+                        ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#ecfeff")),
+                        ("LINEBEFORE", (0, 0), (0, -1), 3, colors.HexColor("#0891b2")),
+                        ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                        ("RIGHTPADDING", (0, 0), (-1, -1), 10),
+                        ("TOPPADDING", (0, 0), (-1, -1), 6),
+                        ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                    ]
+                )
+            )
+            story.append(Spacer(1, 4))
+            story.append(tip_tbl)
+            story.append(Spacer(1, 8))
 
     def _draw_footer(canvas, doc_obj):
         canvas.saveState()
@@ -456,6 +511,30 @@ def create_docx_file(spec: Dict[str, Any], out_path: Path) -> None:
                 bp.paragraph_format.space_after = Pt(2)
                 for r in bp.runs:
                     r.font.size = Pt(10.2)
+
+        code_txt = str(sec.get("code") or "").strip()
+        if code_txt:
+            ct = doc.add_table(rows=1, cols=1)
+            cc = ct.cell(0, 0)
+            _set_cell_bg(cc, "F1F5F9")
+            cp = cc.paragraphs[0]
+            cp.paragraph_format.space_before = Pt(4)
+            cp.paragraph_format.space_after = Pt(4)
+            cr = cp.add_run(code_txt)
+            cr.font.name = "Courier New"
+            cr.font.size = Pt(9)
+
+        tip_txt = str(sec.get("tip") or "").strip()
+        if tip_txt:
+            tt = doc.add_table(rows=1, cols=1)
+            tc = tt.cell(0, 0)
+            _set_cell_bg(tc, "ECFEFF")
+            tp2 = tc.paragraphs[0]
+            tr_b = tp2.add_run("Key Takeaway / Exam Tip: ")
+            tr_b.bold = True
+            tr_b.font.size = Pt(9.5)
+            tr_t = tp2.add_run(tip_txt)
+            tr_t.font.size = Pt(9.5)
 
         tbl = sec.get("table")
         if isinstance(tbl, dict) and tbl.get("headers"):
