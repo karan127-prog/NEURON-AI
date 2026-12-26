@@ -131,7 +131,7 @@ from app.generators import (
 )
 from app.parsers import SUPPORTED_EXTENSIONS, parse_file, select_relevant_context
 from app.providers import CUSTOM_MODES, INDIAN_LANGUAGES, ProviderError, generate_reply, list_models, stream_reply
-from app.search import should_skip_web_search, tavily_search
+from app.search import should_skip_web_search, smart_live_search, tavily_search
 from app.tts import INDIAN_FEMALE_VOICES, SARVAM_FEMALE_SPEAKERS, synthesize_speech_bytes
 
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024  # 25 MB
@@ -911,10 +911,12 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.7.5"
-APP_UPDATE_NOTES = "Beta accounts now display a clear '🧪 Beta' badge everywhere (sidebar, Account Switcher, and Admin Users list)!"
+APP_VERSION = "3.8.0"
+APP_UPDATE_NOTES = "Real-time Live World & News Search (Tavily + FREE Google News RSS + Wikipedia) with exact IST date awareness!"
 APP_CHANGELOG = [
-    "Saved Beta tester accounts now display a '🧪 Beta' badge next to their name in the sidebar, inside the Switch Account popup, and in the Admin Users list — just like Admin shows '👑 Admin'.",
+    "Every reply now knows today's exact date & time in IST — no more confusing 'this month' with 2024–2025!",
+    "Upgraded Tavily search with live news mode (`topic='news'` + exact date window) and added FREE zero-API-key fallback (Google News RSS + Wikipedia API) so current events, cyber attacks, breaking news, prices, sports & world updates stay fresh with dates & sources.",
+    "Expanded auto-detection for current-event questions ('this month', 'this week', 'recent', 'cyber attack', 'what happened', 'iss mahine', etc.).",
 ]
 
 
@@ -2149,8 +2151,8 @@ def api_chat(payload: ChatRequest, user: Dict[str, Any] = Depends(require_user))
 
     web_context = ""
     web_sources: List[Dict[str, str]] = []
-    if payload.web_search and get_settings().get("TAVILY_API_KEY") and not should_skip_web_search(payload.message, has_files=bool(attached_files)):
-        web_context, web_sources = tavily_search(payload.message)
+    if not should_skip_web_search(payload.message, has_files=bool(attached_files)):
+        web_context, web_sources = smart_live_search(payload.message)
 
     lang = payload.language if payload.language in INDIAN_LANGUAGES else "en"
     vibe = payload.personality if payload.personality in {"friendly", "romantic", "professional", "concise"} else "friendly"
@@ -2417,8 +2419,8 @@ def api_chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse
                 web_context = (web_context + "\n\n" + url_ctx).strip()
                 web_sources.extend(url_sources)
 
-        if not is_guest and not pasted_urls and payload.web_search and get_settings().get("TAVILY_API_KEY") and not should_skip_web_search(payload.message, has_files=bool(attached_files)):
-            t_ctx, t_sources = tavily_search(payload.message)
+        if not pasted_urls and not should_skip_web_search(payload.message, has_files=bool(attached_files)):
+            t_ctx, t_sources = smart_live_search(payload.message, max_results=4 if is_guest else 6)
             if t_ctx:
                 web_context = (web_context + "\n\n" + t_ctx).strip()
                 web_sources.extend(t_sources)
@@ -2450,7 +2452,7 @@ def api_chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse
                 doc_context=doc_context,
                 attached_files=attached_files,
                 speed_mode=payload.speed_mode,
-                web_search=False if is_guest else payload.web_search,
+                web_search=(False if is_guest else (payload.web_search or (not web_context and not should_skip_web_search(payload.message, has_files=bool(attached_files))))),
                 web_context=web_context,
                 language=lang,
                 personality=vibe,

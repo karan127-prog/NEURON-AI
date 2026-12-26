@@ -459,8 +459,20 @@ def _build_system_prompt(
         "ONLY ask for a file/photo when the answer literally cannot exist without it (like reading a personal PNR number from a missing ticket photo). "
         "Note: NEURON AI CAN generate real downloadable PDF, Word, Excel, PPT, Chart, and Image files natively — NEVER say you cannot create download links or PDFs (tell the user they can tap ✨ → Create PDF or say 'create PDF of this')."
     )
+    from datetime import datetime, timedelta, timezone
+    now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
+    live_date_rule = (
+        f"CURRENT DATE & REAL-TIME AWARENESS (CRITICAL): "
+        f"Today is {now_ist.strftime('%A, %d %B %Y, %I:%M %p')} IST (Asia/Kolkata). "
+        f"Current month is {now_ist.strftime('%B %Y')}; current year is {now_ist.year}. "
+        "Whenever the user asks about 'today', 'yesterday', 'this week', 'this month', 'recent', 'latest', or current world events:\n"
+        "- STRICTLY prioritize the provided `LIVE WEB SEARCH RESULTS` over your older training memory.\n"
+        "- Always mention exact dates and source/publisher names for recent events.\n"
+        "- NEVER present old 2024 or 2025 incidents as if they happened 'this month', 'this week', or 'today'!\n"
+        "- If live search returned no confirmed recent incidents for that exact period, say clearly that no verified reports were found for that timeframe instead of guessing or substituting old news."
+    )
     vibe_rule = PERSONALITIES.get((personality or "friendly").strip().lower(), PERSONALITIES["friendly"])
-    parts = [SYSTEM_PROMPT, GLOBAL_SAFETY_SYSTEM_RULE, code_output_rule, study_widget_rule, answer_first_rule, lang_rule, vibe_rule]
+    parts = [SYSTEM_PROMPT, GLOBAL_SAFETY_SYSTEM_RULE, live_date_rule, code_output_rule, study_widget_rule, answer_first_rule, lang_rule, vibe_rule]
     mode_rule = CUSTOM_MODES.get((custom_mode or "general").strip().lower(), "")
     if mode_rule:
         parts.append(mode_rule)

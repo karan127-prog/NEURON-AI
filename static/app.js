@@ -1517,14 +1517,14 @@
     }
 
     if (ws.configured) {
-      els.webSearchLabel.textContent = "🌐 Live Web Search (Tavily · Active)";
-      if (!state._webSearchInitDone) {
-        state.webSearch = true;
-        els.webSearchToggle.checked = true;
-        state._webSearchInitDone = true;
-      }
+      els.webSearchLabel.textContent = "🌐 Live Web Search (Tavily + News · Active)";
     } else {
-      els.webSearchLabel.textContent = "🌐 Live Web Search (add Tavily key in Settings)";
+      els.webSearchLabel.textContent = "🌐 Live Web Search (Free News + Web · Active)";
+    }
+    if (!state._webSearchInitDone) {
+      state.webSearch = true;
+      els.webSearchToggle.checked = true;
+      state._webSearchInitDone = true;
     }
 
     updateBrainUI();
