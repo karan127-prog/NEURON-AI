@@ -911,10 +911,10 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.8.1"
-APP_UPDATE_NOTES = "Added full Creator Profile for Karan Kumar (with auto-updating B.Tech year every July, skills, projects, portfolio & social links)!"
+APP_VERSION = "3.8.2"
+APP_UPDATE_NOTES = "Added NEURON AI's exact launch date (25 December 2026) to Karan Kumar's Creator Profile!"
 APP_CHANGELOG = [
-    "Ask NEURON AI about its creator Karan Kumar to get his natural bio, education (auto-updated year every July), Rewari Haryana location, skills, vision, fun music habit, portfolio, public social links, and other projects (SafeStep, FINORA, HomeFi & more)!",
+    "Ask NEURON AI when it was created — it now accurately answers 25 December 2026!",
 ]
 
 

@@ -429,6 +429,7 @@ def _build_creator_profile_block(now_ist) -> str:
         "his projects, skills, education, or contact links; do NOT randomly dump this entire bio during unrelated chats):\n"
         "- Name: Karan Kumar\n"
         "- Title: Student, Developer & Creator of NEURON AI\n"
+        "- NEURON AI Created / Launched: 25 December 2026 (built from scratch by Karan Kumar)\n"
         "- Bio: Karan Kumar is a student and self-driven developer from India who enjoys building practical apps from scratch. "
         "He created NEURON AI to make a clean, fast, and helpful AI assistant that actually speaks everyday Hindi and Hinglish comfortably.\n"
         f"- Education (auto-updated for {now_ist.strftime('%B %Y')}): {edu_line}\n"
