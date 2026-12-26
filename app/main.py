@@ -259,6 +259,21 @@ class GenerateRequest(BaseModel):
     file_ids: List[str] = Field(default_factory=list)
 
 
+def _build_generation_history_context(history: Optional[List[Dict[str, str]]], max_chars: int = 18000) -> str:
+    if not history:
+        return ""
+    lines: List[str] = []
+    for m in history[-10:]:
+        role = "USER" if (m.get("role") == "user") else "ASSISTANT"
+        txt = (m.get("content") or "").strip()
+        if txt:
+            lines.append(f"[{role}]: {txt}")
+    joined = "\n\n".join(lines)
+    if len(joined) > max_chars:
+        joined = joined[-max_chars:]
+    return joined
+
+
 def _run_generation(
     kind: str,
     prompt: str,
@@ -267,11 +282,17 @@ def _run_generation(
     language: str,
     attached_files: List[Dict[str, Any]],
     owner: Optional[str] = None,
+    history: Optional[List[Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     kind = (kind or "").strip().lower()
     unique_tag = uuid.uuid4().hex[:8]
+    chat_ctx = _build_generation_history_context(history)
     if kind == "chart":
         doc_context, _ = select_relevant_context(attached_files, prompt, max_total_chars=30000)
+        if chat_ctx:
+            doc_context = (
+                f"PREVIOUS CONVERSATION CONTEXT (use this if the user refers to 'this', 'iska', 'above', or earlier data):\n\n{chat_ctx}\n\n---\n\n{doc_context}"
+            ).strip()
         spec_prompt = build_chart_spec_prompt(prompt)
         res = generate_reply(
             provider=provider,
@@ -344,6 +365,13 @@ def _run_generation(
         }
 
     doc_context, _ = select_relevant_context(attached_files, prompt, max_total_chars=30000)
+    if chat_ctx:
+        doc_context = (
+            "PREVIOUS CONVERSATION CONTEXT (IMPORTANT: if the user says 'iska', 'this', 'above', 'these notes', "
+            "'convert this', or asks to make a PDF/Word/Excel/PPT from what was just discussed, build the document "
+            "STRICTLY from this conversation context — do NOT invent an unrelated topic like a NEURON AI guide!):\n\n"
+            f"{chat_ctx}\n\n---\n\n{doc_context}"
+        ).strip()
     spec_prompt = build_spec_prompt(kind, prompt, lang_label)
     res = generate_reply(
         provider=provider,
@@ -356,6 +384,7 @@ def _run_generation(
         web_search=False,
         language="en",
         personality="concise",
+        api_key_override=db_get_user_gemini_key(owner) if owner else "",
     )
 
     spec = extract_json_object(res["reply"])
@@ -677,11 +706,11 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.6.1"
-APP_UPDATE_NOTES = "Interactive Quiz & Flashcards now trigger automatically whenever you type naturally (e.g. 'quiz me about Python')!"
+APP_VERSION = "3.6.2"
+APP_UPDATE_NOTES = "'Iska PDF/PPT/Excel bana do' now uses the exact current chat notes instead of creating an unrelated document!"
 APP_CHANGELOG = [
-    "Typing 'quiz me', 'quize me', 'test lo', 'MCQ', or 'flashcards' naturally now automatically renders interactive clickable Quiz cards & Flip-Card decks with live score.",
-    "Shows a clean 'Preparing interactive cards…' message while generating instead of streaming raw JSON.",
+    "PDF, Word, Excel, PPT, and Chart generation now receive the active chat conversation context — saying 'iska pdf create kar do' builds a PDF from the exact notes/answers just discussed.",
+    "Document generation now also uses Admin's personal Gemini API key when configured.",
 ]
 
 
@@ -1821,6 +1850,7 @@ def api_chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse
                     language=payload.language,
                     attached_files=attached_files,
                     owner=user["username"],
+                    history=[m.model_dump() for m in payload.history[-10:]],
                 )
                 elapsed_ms = int((time.perf_counter() - t0) * 1000)
                 yield json.dumps({"type": "generated", "file": result["file"]}, ensure_ascii=False) + "\n"
