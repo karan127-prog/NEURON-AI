@@ -79,6 +79,7 @@ from app.db import (
     db_get_generated,
     db_get_chat,
     db_get_memories,
+    db_get_meta,
     db_get_shared_chat,
     db_get_usage_today,
     db_get_user_daily_limit,
@@ -97,6 +98,7 @@ from app.db import (
     db_set_biometric_cred,
     db_set_chat_locked,
     db_set_creator,
+    db_set_meta,
     db_set_signup_open,
     db_set_user_gemini_key,
     db_update_reminder,
@@ -798,13 +800,40 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.6.7"
-APP_UPDATE_NOTES = "Dense, naturally flowing full pages in PDF & Word docs (zero giant blank gaps) with shaded code blocks & exam tip boxes!"
+APP_VERSION = "3.7.0"
+APP_UPDATE_NOTES = "Single WhatsApp-style Locked Chats folder + Beta-to-Public staged update rollout (test on 1 user account before releasing to all)!"
 APP_CHANGELOG = [
-    "Removed artificial page breaks after short sections in PDF & Word — content now flows naturally so EVERY page is genuinely packed and full!",
-    "For N-page PDF/Word requests, NEURON AI measures real page count and automatically adds rich deeper sections (code examples, tables, worked Q&As, tips) in multiple batches until the document genuinely fills N pages.",
-    "Added crisp shaded code snippet boxes and cyan Key Takeaway / Exam Tip callouts inside PDF and Word documents.",
+    "All locked chats now live cleanly inside ONE single 'Locked Chats (N)' folder in the sidebar — enter your PIN once to view all locked chats together, with Back and 1-click Lock buttons.",
+    "Locked chats stay hidden from normal chat lists, folders, and search until unlocked with your PIN.",
+    "New Admin Staged Update Rollout (Beta → Public): set a beta tester username/email so updates arrive on your test user account FIRST, then click 'Publish to All Users' after reviewing!",
 ]
+
+
+def _get_beta_testers_list() -> List[str]:
+    raw = db_get_meta("beta_testers", "")
+    return [x.strip().lower() for x in re.split(r"[,;\s]+", raw) if x.strip()]
+
+
+def _get_public_version() -> str:
+    pub = re.sub(r"[^0-9.]", "", db_get_meta("public_version", "").strip())
+    return pub or APP_VERSION
+
+
+def _is_beta_user(user: Optional[Dict[str, Any]]) -> bool:
+    if not user:
+        return False
+    if user.get("role") == "admin":
+        return True
+    testers = set(_get_beta_testers_list())
+    if not testers:
+        return False
+    uname = str(user.get("username") or "").strip().lower()
+    email = str(user.get("email") or "").strip().lower()
+    return (uname and uname in testers) or (email and email in testers)
+
+
+def _effective_version_for_user(user: Optional[Dict[str, Any]]) -> str:
+    return APP_VERSION if _is_beta_user(user) else _get_public_version()
 
 
 @app.get("/api/health")
@@ -813,14 +842,25 @@ def api_health() -> Dict[str, str]:
         "status": "ok",
         "app": "NEURON AI",
         "version": APP_VERSION,
+        "public_version": _get_public_version(),
         "db": "postgresql" if is_postgres() else "sqlite",
         "key_source": get_key_source(),
     }
 
 
 @app.get("/api/version")
-def api_version() -> Dict[str, Any]:
-    return {"version": APP_VERSION, "notes": APP_UPDATE_NOTES, "changelog": APP_CHANGELOG, "app": "NEURON AI"}
+def api_version(request: Request) -> Dict[str, Any]:
+    user = get_session_user(request.cookies.get(SESSION_COOKIE_NAME))
+    eff_ver = _effective_version_for_user(user)
+    is_beta_preview = eff_ver != _get_public_version()
+    return {
+        "version": eff_ver,
+        "public_version": _get_public_version(),
+        "is_beta_preview": is_beta_preview,
+        "notes": APP_UPDATE_NOTES if eff_ver == APP_VERSION else f"Public release v{eff_ver}",
+        "changelog": APP_CHANGELOG if eff_ver == APP_VERSION else [],
+        "app": "NEURON AI",
+    }
 
 
 @app.get("/privacy")
@@ -838,13 +878,15 @@ def serve_assetlinks() -> FileResponse:
 
 
 def _resolve_release_index(user: Optional[Dict[str, Any]]) -> Path:
-    """Serve the exact frozen HTML snapshot for a user's accepted_version if stored under static/releases/."""
+    """Serve the exact frozen HTML snapshot for a user's accepted_version (or public_version for guests)."""
     if user:
         ver = re.sub(r"[^0-9.]", "", str(user.get("accepted_version") or "").strip())
-        if ver and ver != APP_VERSION:
-            snap = STATIC_DIR / "releases" / f"v{ver}" / "index.html"
-            if snap.is_file():
-                return snap
+    else:
+        ver = _get_public_version()
+    if ver and ver != APP_VERSION:
+        snap = STATIC_DIR / "releases" / f"v{ver}" / "index.html"
+        if snap.is_file():
+            return snap
     return STATIC_DIR / "index.html"
 
 
@@ -861,8 +903,8 @@ def api_auth_me(request: Request, response: Response) -> Dict[str, Any]:
     user = get_session_user(token)
     guest_used = 0
     if user and not user.get("accepted_version"):
-        # First-time pin of existing legacy accounts to current version; future updates require explicit Update click
-        user = set_user_accepted_version(user["username"], APP_VERSION)
+        # First-time pin of existing legacy accounts to their effective version; future updates require explicit Update click
+        user = set_user_accepted_version(user["username"], _effective_version_for_user(user))
     if not user:
         raw_gid = (request.cookies.get(GUEST_COOKIE_NAME) or "").strip()
         if not raw_gid:
@@ -877,7 +919,7 @@ def api_auth_me(request: Request, response: Response) -> Dict[str, Any]:
         "guest_limit": GUEST_MSG_LIMIT,
         "guest_used": guest_used,
         "guest_remaining": max(0, GUEST_MSG_LIMIT - guest_used),
-        "latest_version": APP_VERSION,
+        "latest_version": _effective_version_for_user(user),
         "user": user,
     }
 
@@ -977,9 +1019,10 @@ def api_code_run(payload: CodeRunRequest, user: Dict[str, Any] = Depends(require
 
 @app.post("/api/user/accept-update")
 def api_user_accept_update(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
-    updated = set_user_accepted_version(user["username"], APP_VERSION)
-    log_event(user["username"], "accept_update", f"version={APP_VERSION}")
-    return {"ok": True, "version": APP_VERSION, "user": updated}
+    target_ver = _effective_version_for_user(user)
+    updated = set_user_accepted_version(user["username"], target_ver)
+    log_event(user["username"], "accept_update", f"version={target_ver}")
+    return {"ok": True, "version": target_ver, "user": updated}
 
 
 def _external_base_url(request: Request) -> str:
@@ -1146,6 +1189,52 @@ def api_admin_list_users(admin: Dict[str, Any] = Depends(require_admin)) -> Dict
 class AdminResetLimitsRequest(BaseModel):
     username: Optional[str] = None
     all: bool = False
+
+
+class AdminRolloutRequest(BaseModel):
+    beta_testers: Optional[str] = None
+    publish_public: bool = False
+    public_version: Optional[str] = None
+
+
+@app.get("/api/admin/rollout")
+def api_admin_get_rollout(admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
+    pub = _get_public_version()
+    return {
+        "latest_version": APP_VERSION,
+        "public_version": pub,
+        "beta_testers": ", ".join(_get_beta_testers_list()),
+        "is_live_for_all": pub == APP_VERSION,
+    }
+
+
+@app.post("/api/admin/rollout")
+def api_admin_update_rollout(
+    payload: AdminRolloutRequest,
+    admin: Dict[str, Any] = Depends(require_admin),
+) -> Dict[str, Any]:
+    if payload.beta_testers is not None:
+        cleaned = ", ".join(x.strip().lower() for x in re.split(r"[,;\s]+", payload.beta_testers) if x.strip())
+        db_set_meta("beta_testers", cleaned)
+        # Lock public_version to current version if unset so FUTURE deploys stay beta-first automatically!
+        if cleaned and not db_get_meta("public_version", "").strip():
+            db_set_meta("public_version", APP_VERSION)
+    if payload.publish_public:
+        db_set_meta("public_version", APP_VERSION)
+    elif payload.public_version:
+        pv = re.sub(r"[^0-9.]", "", payload.public_version.strip())
+        if pv:
+            db_set_meta("public_version", pv)
+    pub = _get_public_version()
+    testers = ", ".join(_get_beta_testers_list())
+    log_event(admin["username"], "rollout_update", f"public={pub} beta={testers or 'none'}")
+    return {
+        "ok": True,
+        "latest_version": APP_VERSION,
+        "public_version": pub,
+        "beta_testers": testers,
+        "is_live_for_all": pub == APP_VERSION,
+    }
 
 
 @app.get("/api/admin/analytics")
@@ -1376,6 +1465,25 @@ def api_set_announcement(
     saved = db_set_announcement(payload.text)
     log_event(admin["username"], "set_announcement", payload.text[:80])
     return saved
+
+
+@app.post("/api/chats/unlock-all")
+def api_unlock_all_chats(
+    payload: ChatUnlockRequest,
+    user: Dict[str, Any] = Depends(require_user),
+) -> Dict[str, Any]:
+    if not has_chat_lock_pin(user["username"]):
+        raise HTTPException(status_code=400, detail="No Chat Lock PIN is set.")
+    if not verify_chat_lock_pin(user["username"], payload.pin):
+        log_event(user["username"], "unlock_folder_failed", "bad pin")
+        raise HTTPException(status_code=403, detail="Incorrect PIN.")
+    all_chats = db_list_chats(user["username"], include_locked_content=True)
+    locked_chats = [c for c in all_chats if c.get("locked")]
+    tokens: Dict[str, str] = {}
+    for c in locked_chats:
+        tokens[c["id"]] = _issue_unlock_token(user["username"], c["id"])
+    log_event(user["username"], "unlock_locked_folder", f"count={len(locked_chats)}")
+    return {"ok": True, "chats": locked_chats, "unlock_tokens": tokens}
 
 
 @app.post("/api/chats/{chat_id}/lock")

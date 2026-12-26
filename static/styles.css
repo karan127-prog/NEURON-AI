@@ -1047,6 +1047,64 @@ html, body {
   line-height: 1.4;
 }
 
+/* Unified Locked Chats Folder (WhatsApp-style) */
+.locked-folder-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 11px;
+  margin-bottom: 6px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.04);
+  cursor: pointer;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--text);
+  transition: background 0.14s, border-color 0.14s;
+}
+
+.locked-folder-row:hover {
+  background: var(--bg-panel);
+  border-color: var(--border-strong);
+}
+
+.locked-folder-count {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+}
+
+.locked-folder-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 4px 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid var(--border-subtle);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.locked-folder-header button {
+  background: transparent;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  border-radius: 8px;
+  padding: 3px 8px;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.locked-folder-header button:hover {
+  background: var(--bg-panel);
+  color: var(--text);
+}
+
 .msg-meta {
   margin-top: 10px;
   display: flex;

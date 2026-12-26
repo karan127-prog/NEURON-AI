@@ -17,7 +17,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=47" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=57" />
+  <link rel="stylesheet" href="/static/styles.css?v=58" />
 </head>
 <body>
   <!-- Subtle monochrome moving stars behind every chat (dark theme) -->
@@ -790,6 +790,22 @@
         <div id="tab-admin" class="tab-pane">
           <div class="db-card">
             <div class="section-head">
+              <strong>🚀 Staged Update Rollout (Beta → Public)</strong>
+              <span class="cite-pill" id="admin-rollout-badge">Loading…</span>
+            </div>
+            <div id="admin-rollout-status" class="field-help">Test every new update on your own user account FIRST, then publish to all users when ready.</div>
+            <div class="form-group" style="margin-top:8px;">
+              <label for="admin-beta-testers-input">Beta Tester Username(s) or Email(s)</label>
+              <input id="admin-beta-testers-input" type="text" class="input-text" placeholder="e.g. karan_test@gmail.com, mytestuser" autocomplete="off" />
+            </div>
+            <div class="model-row" style="margin-top:8px;">
+              <button id="admin-save-beta-btn" type="button" class="btn btn-secondary btn-sm">Save Beta Testers</button>
+              <button id="admin-publish-all-btn" type="button" class="btn btn-primary btn-sm">Publish to All Users</button>
+            </div>
+          </div>
+
+          <div class="db-card">
+            <div class="section-head">
               <strong>📊 Usage Analytics (7 Days · IST)</strong>
               <button id="admin-reset-all-limits-btn" type="button" class="btn btn-secondary btn-sm">↻ Reset All Limits</button>
             </div>
@@ -1033,6 +1049,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=61"></script>
+  <script src="/static/app.js?v=62"></script>
 </body>
 </html>

@@ -65,6 +65,7 @@
     pinSet: false,
     biometricSet: false,
     unlockedTokens: {},
+    lockedFolderOpen: false,
     pinModalMode: "unlock",
     pinTargetChatId: null,
     pinPendingLockChatId: null,
@@ -753,6 +754,11 @@
       els.pinModalSub.textContent = "Enter your PIN to make this chat normal again.";
       els.pinMainLabel.textContent = "Chat Lock PIN";
       els.pinSubmitBtn.textContent = "Remove Lock";
+    } else if (mode === "unlock-folder") {
+      els.pinModalTitle.textContent = "🔒 Locked Chats";
+      els.pinModalSub.textContent = "Enter your Chat Lock PIN once to view all your locked chats together.";
+      els.pinMainLabel.textContent = "Chat Lock PIN";
+      els.pinSubmitBtn.textContent = "Unlock All";
     } else {
       els.pinModalTitle.textContent = "🔒 Unlock Private Chat";
       els.pinModalSub.textContent = "Enter your Chat Lock PIN to view this private conversation.";
@@ -910,42 +916,91 @@
     const q = (state.chatFilter || "").trim().toLowerCase();
     const fKey = (state.activeFolder || "").trim().toLowerCase();
     const sorted = [...state.chats].sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || (b.updatedAt || 0) - (a.updatedAt || 0));
-    const byFolder = fKey
-      ? sorted.filter((c) => !(c.locked && !state.unlockedTokens[c.id]) && String(c.folder || "").toLowerCase() === fKey)
-      : sorted;
-    const filtered = q
-      ? byFolder.filter(
-          (c) =>
-            !(c.locked && !state.unlockedTokens[c.id]) &&
-            ((c.title || "").toLowerCase().includes(q) ||
-              (c.messages || []).some((m) => (m.content || "").toLowerCase().includes(q)))
-        )
-      : byFolder;
+    const allLocked = sorted.filter((c) => Boolean(c.locked));
+    const allNormal = sorted.filter((c) => !c.locked);
 
     els.chatsCount.textContent = String(state.chats.length);
-    if (!filtered.length) {
-      els.chatHistoryList.innerHTML = `<div class="empty-history">${q || fKey ? "No matching chats" : "No chats yet"}</div>`;
+    els.chatHistoryList.innerHTML = "";
+
+    // If inside the unified Locked Chats folder view, show ALL locked chats together!
+    if (state.lockedFolderOpen && allLocked.length) {
+      const hdr = document.createElement("div");
+      hdr.className = "locked-folder-header";
+      hdr.innerHTML = `
+        <button type="button" class="lf-back">← Back</button>
+        <span>🔒 Locked (${allLocked.length})</span>
+        <button type="button" class="lf-relock">Lock</button>
+      `;
+      hdr.querySelector(".lf-back").addEventListener("click", () => {
+        state.lockedFolderOpen = false;
+        renderChatHistory();
+      });
+      hdr.querySelector(".lf-relock").addEventListener("click", () => {
+        state.lockedFolderOpen = false;
+        state.unlockedTokens = {};
+        for (const lc of allLocked) {
+          lc.title = "Locked Chat";
+          lc.messages = [];
+          if (state.activeChatId === lc.id) {
+            state.activeChatId = null;
+            state.messages = [];
+          }
+        }
+        saveChats();
+        renderChatHistory();
+        renderMessages();
+        updateChatLockUI();
+      });
+      els.chatHistoryList.appendChild(hdr);
+    }
+
+    let listToRender;
+    if (state.lockedFolderOpen && allLocked.length) {
+      listToRender = allLocked.filter((c) =>
+        !q || (c.title || "").toLowerCase().includes(q) || (c.messages || []).some((m) => (m.content || "").toLowerCase().includes(q))
+      );
+    } else {
+      // Single WhatsApp-style "Locked Chats (N)" row at the top — no duplicate "Locked Chat" clutter!
+      if (allLocked.length > 0 && !q && !fKey) {
+        const folderRow = document.createElement("div");
+        folderRow.className = "locked-folder-row";
+        folderRow.innerHTML = `<span>🔒 Locked Chats</span><span class="locked-folder-count">${allLocked.length}</span>`;
+        folderRow.addEventListener("click", () => {
+          const hasAllTokens = allLocked.every((c) => Boolean(state.unlockedTokens[c.id]));
+          if (hasAllTokens) {
+            state.lockedFolderOpen = true;
+            renderChatHistory();
+          } else {
+            openPinModal("unlock-folder", null);
+          }
+        });
+        els.chatHistoryList.appendChild(folderRow);
+      }
+      const byFolder = fKey
+        ? allNormal.filter((c) => String(c.folder || "").toLowerCase() === fKey)
+        : allNormal;
+      listToRender = q
+        ? byFolder.filter(
+            (c) =>
+              (c.title || "").toLowerCase().includes(q) ||
+              (c.messages || []).some((m) => (m.content || "").toLowerCase().includes(q))
+          )
+        : byFolder;
+    }
+
+    if (!listToRender.length) {
+      if (!(allLocked.length > 0 && !q && !fKey && !state.lockedFolderOpen)) {
+        const empty = document.createElement("div");
+        empty.className = "empty-history";
+        empty.textContent = q || fKey ? "No matching chats" : state.lockedFolderOpen ? "No locked chats" : "No chats yet";
+        els.chatHistoryList.appendChild(empty);
+      }
       return;
     }
-    els.chatHistoryList.innerHTML = "";
-    for (const chat of filtered) {
-      const isHiddenLocked = Boolean(chat.locked && !state.unlockedTokens[chat.id]);
+
+    for (const chat of listToRender) {
       const item = document.createElement("div");
-      item.className = `chat-item ${chat.id === state.activeChatId ? "active" : ""}${isHiddenLocked ? " locked" : ""}`;
-      if (isHiddenLocked) {
-        item.innerHTML = `
-          <span class="chat-item-title">🔒 Locked Chat</span>
-          <div class="chat-item-actions">
-            <button class="unlock" type="button" title="Unlock private chat">Unlock</button>
-          </div>
-        `;
-        item.addEventListener("click", () => {
-          closeMobileDrawer();
-          openPinModal("unlock", chat.id);
-        });
-        els.chatHistoryList.appendChild(item);
-        continue;
-      }
+      item.className = `chat-item ${chat.id === state.activeChatId ? "active" : ""}`;
 
       const icon = chat.locked ? "🔓 " : chat.pinned ? "📌 " : "💬 ";
       const folderTag = chat.folder ? ` <span style="color:var(--text-muted);font-size:0.66rem;">[${escapeHtml(chat.folder)}]</span>` : "";
@@ -2905,6 +2960,26 @@
     if (state.user?.role !== "admin") return;
     els.adminFeedback.classList.add("hidden");
     try {
+      const rolloutRes = await fetch("/api/admin/rollout");
+      if (rolloutRes.ok) {
+        const ro = await rolloutRes.json();
+        const badgeEl = document.getElementById("admin-rollout-badge");
+        const statusEl = document.getElementById("admin-rollout-status");
+        const betaEl = document.getElementById("admin-beta-testers-input");
+        const pubBtn = document.getElementById("admin-publish-all-btn");
+        if (badgeEl) badgeEl.textContent = ro.is_live_for_all ? `Live for All (v${ro.public_version})` : `Beta Only (v${ro.latest_version})`;
+        if (statusEl) {
+          statusEl.textContent = ro.is_live_for_all
+            ? `All users are currently on v${ro.public_version}. When a new update is deployed, only Admin & beta testers see it first.`
+            : `Latest deployed: v${ro.latest_version} · Public live: v${ro.public_version}. Test on your beta account, then click 'Publish to All Users'!`;
+        }
+        if (betaEl) betaEl.value = ro.beta_testers || "";
+        if (pubBtn) {
+          pubBtn.textContent = ro.is_live_for_all ? `v${ro.latest_version} Already Live` : `🚀 Publish v${ro.latest_version} to All`;
+          pubBtn.disabled = Boolean(ro.is_live_for_all);
+        }
+      }
+
       const analyticsRes = await fetch("/api/admin/analytics");
       if (analyticsRes.ok) {
         const an = await analyticsRes.json();
@@ -3634,6 +3709,7 @@
     state.messages = [];
     state.chats = [];
     state.unlockedTokens = {};
+    state.lockedFolderOpen = false;
     state.pinSet = false;
     state.files = [];
     state.selectedFileIds.clear();
@@ -3688,6 +3764,35 @@
   els.chatSearchInput.addEventListener("input", () => {
     state.chatFilter = els.chatSearchInput.value || "";
     renderChatHistory();
+  });
+
+  document.getElementById("admin-save-beta-btn")?.addEventListener("click", async () => {
+    const betaVal = (document.getElementById("admin-beta-testers-input")?.value || "").trim();
+    const res = await fetch("/api/admin/rollout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ beta_testers: betaVal }),
+    });
+    if (res.ok) {
+      els.adminFeedback.textContent = `Beta testers saved: ${betaVal || "(none — Admin only)"}`;
+      els.adminFeedback.className = "settings-feedback ok";
+      loadAdminUsers();
+    }
+  });
+
+  document.getElementById("admin-publish-all-btn")?.addEventListener("click", async () => {
+    if (!confirm("Publish the latest update to ALL regular users now?")) return;
+    const res = await fetch("/api/admin/rollout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ publish_public: true }),
+    });
+    if (res.ok) {
+      const d = await res.json();
+      els.adminFeedback.textContent = `v${d.public_version} is now live for ALL users!`;
+      els.adminFeedback.className = "settings-feedback ok";
+      loadAdminUsers();
+    }
   });
 
   document.getElementById("admin-reset-all-limits-btn")?.addEventListener("click", async () => {
@@ -3822,6 +3927,29 @@
           state.pinPendingLockChatId = null;
           await lockChatById(cid);
         }
+        return;
+      }
+
+      if (mode === "unlock-folder") {
+        const res = await fetch("/api/chats/unlock-all", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ pin }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "Incorrect PIN.");
+        const unlockedChats = data.chats || [];
+        const toks = data.unlock_tokens || {};
+        for (const uc of unlockedChats) {
+          if (toks[uc.id]) state.unlockedTokens[uc.id] = toks[uc.id];
+          const idx = state.chats.findIndex((c) => c.id === uc.id);
+          if (idx !== -1) state.chats[idx] = { ...state.chats[idx], ...uc };
+          else state.chats.push(uc);
+        }
+        state.lockedFolderOpen = true;
+        els.pinModal.classList.add("hidden");
+        renderChatHistory();
+        updateChatLockUI();
         return;
       }
 
@@ -4162,6 +4290,7 @@
       state.messages = [];
       state.chats = [];
       state.unlockedTokens = {};
+      state.lockedFolderOpen = false;
       state.pinSet = false;
       state.files = [];
       state.selectedFileIds.clear();
