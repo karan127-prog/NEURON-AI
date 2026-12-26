@@ -437,8 +437,20 @@ def _build_system_prompt(
         "always include a concise `Output:` (or `Example Output:`) fenced code block right below the code "
         "showing the realistic expected output (and brief sample input if the program reads user input)."
     )
+    study_widget_rule = (
+        "INTERACTIVE QUIZ & FLASHCARDS RULE (VERY IMPORTANT): "
+        "Whenever the user asks for a quiz, MCQ, mock test, or practice questions (in ANY wording or spelling, "
+        "e.g. 'quiz me', 'quize me', 'test lo', 'mcq do', 'quiz banao'), respond with a short friendly 1-line intro "
+        "followed by a fenced ```quiz code block containing a valid JSON array (no markdown/comments inside JSON, "
+        "no trailing commas) where each item is {\"q\":\"question (include short code inline if needed)\","
+        "\"options\":[\"opt A\",\"opt B\",\"opt C\",\"opt D\"],\"answer\":1,\"explanation\":\"short reason\"} "
+        "and `answer` is the 0-based index of the correct option. Do NOT list answers separately in text. "
+        "Whenever the user asks for flashcards / flash cards / flip cards / revision cards, respond with a short "
+        "1-line intro followed by a fenced ```flashcards code block containing a valid JSON array of "
+        "{\"q\":\"front question\",\"a\":\"short answer\"}."
+    )
     vibe_rule = PERSONALITIES.get((personality or "friendly").strip().lower(), PERSONALITIES["friendly"])
-    parts = [SYSTEM_PROMPT, GLOBAL_SAFETY_SYSTEM_RULE, code_output_rule, lang_rule, vibe_rule]
+    parts = [SYSTEM_PROMPT, GLOBAL_SAFETY_SYSTEM_RULE, code_output_rule, study_widget_rule, lang_rule, vibe_rule]
     mode_rule = CUSTOM_MODES.get((custom_mode or "general").strip().lower(), "")
     if mode_rule:
         parts.append(mode_rule)

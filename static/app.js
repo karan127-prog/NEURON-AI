@@ -552,11 +552,12 @@
   }
 
   function extractJsonBlock(md, langTag) {
-    const re = new RegExp("```" + langTag + "\\s*([\\s\\S]*?)```", "i");
+    const re = new RegExp("```" + langTag + "[ \\t]*\\r?\\n?([\\s\\S]*?)```", "i");
     const m = String(md || "").match(re);
     if (!m) return null;
     try {
-      const parsed = JSON.parse(m[1].trim());
+      const cleaned = m[1].trim().replace(/,\s*([}\]])/g, "$1");
+      const parsed = JSON.parse(cleaned);
       return Array.isArray(parsed) ? parsed : null;
     } catch {
       return null;
@@ -604,8 +605,10 @@
         };
         renderCard();
         bubbleText.appendChild(deck);
-        // Hide the raw JSON code block so UI stays sleek
-        bubbleText.querySelectorAll('pre code[data-lang="flashcards"]').forEach((el) => el.closest("pre")?.remove());
+        // Hide the raw JSON code block (case-insensitive) so UI stays sleek
+        bubbleText.querySelectorAll("pre code").forEach((el) => {
+          if ((el.dataset.lang || "").toLowerCase() === "flashcards") el.closest("pre")?.remove();
+        });
       }
     }
 
@@ -653,7 +656,9 @@
           deck.appendChild(card);
         });
         bubbleText.appendChild(deck);
-        bubbleText.querySelectorAll('pre code[data-lang="quiz"]').forEach((el) => el.closest("pre")?.remove());
+        bubbleText.querySelectorAll("pre code").forEach((el) => {
+          if ((el.dataset.lang || "").toLowerCase() === "quiz") el.closest("pre")?.remove();
+        });
       }
     }
   }
@@ -1837,10 +1842,13 @@
       renderMessages();
       return;
     }
+    const displayContent = /```(?:quiz|flashcards)\b/i.test(msg.content || "")
+      ? (msg.content || "").replace(/```(?:quiz|flashcards)[\s\S]*$/i, "\n\n*Preparing interactive cards…*")
+      : msg.content;
     textEl.innerHTML =
       !msg.content && !msg.generatedFile
         ? '<div class="typing-dots"><span></span><span></span><span></span></div>'
-        : renderMarkdown(msg.content);
+        : renderMarkdown(displayContent);
     const distFromBottom = els.chatScroll.scrollHeight - els.chatScroll.scrollTop - els.chatScroll.clientHeight;
     if (distFromBottom < 180) {
       els.chatScroll.scrollTop = els.chatScroll.scrollHeight;

@@ -677,14 +677,11 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.6.0"
-APP_UPDATE_NOTES = "Permanent photo/file storage, quick-reply chips, math-ready PDF export, edit-with-photo, Admin analytics + limit reset, and Student Quiz/Flashcards!"
+APP_VERSION = "3.6.1"
+APP_UPDATE_NOTES = "Interactive Quiz & Flashcards now trigger automatically whenever you type naturally (e.g. 'quiz me about Python')!"
 APP_CHANGELOG = [
-    "Permanent encrypted photo & file storage (<= 8 MB saved in DB) — uploaded photos stay visible forever even after Render restarts/redeploys.",
-    "Smart quick-reply chips below every AI reply (Explain simpler, Give example, Step-by-step, Quiz me, etc.).",
-    "Math-ready PDF Export with full KaTeX equations, headings, dividers & tables, plus Edit Message keeps attached photos intact.",
-    "Admin Analytics dashboard (7-day message chart, KPI cards, storage stats) + 1-click Reset Today's Limits (per user or all users).",
-    "Student / Exam Power Mode: interactive Flip-Card Flashcards & Multiple-Choice Quiz inside chat (with instant score), plus Short Notes preset.",
+    "Typing 'quiz me', 'quize me', 'test lo', 'MCQ', or 'flashcards' naturally now automatically renders interactive clickable Quiz cards & Flip-Card decks with live score.",
+    "Shows a clean 'Preparing interactive cards…' message while generating instead of streaming raw JSON.",
 ]
 
 
