@@ -4245,8 +4245,9 @@
       }
       if (localVer !== serverVer) {
         // Stay pinned on old accepted_version until the user EXPLICITLY clicks Update!
-        if (els.appUpdateStatus) els.appUpdateStatus.textContent = `Update v${serverVer} available (staying on v${localVer}).`;
-        showUpdateBanner(serverVer, notes);
+        const tag = data.is_beta_preview ? "Beta Update" : "Update";
+        if (els.appUpdateStatus) els.appUpdateStatus.textContent = `${tag} v${serverVer} available (staying on v${localVer}).`;
+        showUpdateBanner(data.is_beta_preview ? `${serverVer} (BETA)` : serverVer, notes);
       } else {
         // User explicitly accepted the latest version: sync localStorage & show What's New once!
         localStorage.setItem(APP_VERSION_KEY, serverVer);

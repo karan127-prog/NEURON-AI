@@ -52,6 +52,7 @@ from app.config import DATA_DIR, STATIC_DIR, UPLOADS_DIR, get_public_status, get
 from app.db import (
     decrypt_text,
     encrypt_text,
+    get_conn,
     get_key_source,
     db_clear_personal_msgs,
     db_create_personal_char,
@@ -910,11 +911,12 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.7.3"
-APP_UPDATE_NOTES = "Dedicated Admin Switch PIN setting inside Settings → Admin (independent from your Chat Lock PIN)!"
+APP_VERSION = "3.7.4"
+APP_UPDATE_NOTES = "Zero-clue Beta Rollout test build — only Admin & Beta testers can see v3.7.4 until published to all!"
 APP_CHANGELOG = [
-    "Added a dedicated 🔐 Admin Switch PIN card in Settings → Admin so you can set or change your Admin switch passcode independently from Chat Lock PIN.",
-    "For seamless upgrades, if no custom Admin Switch PIN is set yet, your existing Chat Lock PIN continues to work as fallback until you set a custom one.",
+    "Locked down /api/health and /api/version so regular users and logged-out guests get ZERO clue about unreleased beta builds.",
+    "Beta testers & Admin now see a clear 'BETA' indicator on pre-release updates before publishing.",
+    "Publishing an update now snapshots its release notes & changelog so regular users see the full What's New popup once released.",
 ]
 
 
@@ -937,8 +939,20 @@ def _is_beta_user(user: Optional[Dict[str, Any]]) -> bool:
     if not testers:
         return False
     uname = str(user.get("username") or "").strip().lower()
+    if uname and uname in testers:
+        return True
     email = str(user.get("email") or "").strip().lower()
-    return (uname and uname in testers) or (email and email in testers)
+    if not email and uname:
+        try:
+            conn = get_conn()
+            try:
+                row = conn.execute("SELECT email FROM users WHERE username=?", (uname,)).fetchone()
+                email = str(row["email"] or "").strip().lower() if row and "email" in row.keys() else ""
+            finally:
+                conn.close()
+        except Exception:
+            email = ""
+    return bool(email and email in testers)
 
 
 def _effective_version_for_user(user: Optional[Dict[str, Any]]) -> str:
@@ -946,12 +960,13 @@ def _effective_version_for_user(user: Optional[Dict[str, Any]]) -> str:
 
 
 @app.get("/api/health")
-def api_health() -> Dict[str, str]:
+def api_health(request: Request) -> Dict[str, str]:
+    user = get_session_user(request.cookies.get(SESSION_COOKIE_NAME))
+    eff_ver = _effective_version_for_user(user)
     return {
         "status": "ok",
         "app": "NEURON AI",
-        "version": APP_VERSION,
-        "public_version": _get_public_version(),
+        "version": eff_ver,
         "db": "postgresql" if is_postgres() else "sqlite",
         "key_source": get_key_source(),
     }
@@ -960,16 +975,31 @@ def api_health() -> Dict[str, str]:
 @app.get("/api/version")
 def api_version(request: Request) -> Dict[str, Any]:
     user = get_session_user(request.cookies.get(SESSION_COOKIE_NAME))
-    eff_ver = _effective_version_for_user(user)
-    is_beta_preview = eff_ver != _get_public_version()
-    return {
+    is_beta = _is_beta_user(user)
+    pub_ver = _get_public_version()
+    eff_ver = APP_VERSION if is_beta else pub_ver
+    if eff_ver == APP_VERSION:
+        notes = APP_UPDATE_NOTES
+        changelog = APP_CHANGELOG
+    else:
+        notes = db_get_meta("public_update_notes", "").strip() or f"Public release v{eff_ver}"
+        raw_cl = db_get_meta("public_changelog_json", "").strip()
+        try:
+            parsed_cl = json.loads(raw_cl) if raw_cl else []
+            changelog = parsed_cl if isinstance(parsed_cl, list) else []
+        except Exception:
+            changelog = []
+    out: Dict[str, Any] = {
         "version": eff_ver,
-        "public_version": _get_public_version(),
-        "is_beta_preview": is_beta_preview,
-        "notes": APP_UPDATE_NOTES if eff_ver == APP_VERSION else f"Public release v{eff_ver}",
-        "changelog": APP_CHANGELOG if eff_ver == APP_VERSION else [],
+        "notes": notes,
+        "changelog": changelog,
         "app": "NEURON AI",
     }
+    # Only expose beta metadata to Admin/beta testers — zero clues for regular users or guests!
+    if is_beta and eff_ver != pub_ver:
+        out["is_beta_preview"] = True
+        out["public_version"] = pub_ver
+    return out
 
 
 @app.get("/privacy")
@@ -1495,6 +1525,8 @@ def api_admin_update_rollout(
             db_set_meta("public_version", APP_VERSION)
     if payload.publish_public:
         db_set_meta("public_version", APP_VERSION)
+        db_set_meta("public_update_notes", APP_UPDATE_NOTES)
+        db_set_meta("public_changelog_json", json.dumps(APP_CHANGELOG))
     elif payload.public_version:
         pv = re.sub(r"[^0-9.]", "", payload.public_version.strip())
         if pv:
