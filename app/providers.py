@@ -449,8 +449,17 @@ def _build_system_prompt(
         "1-line intro followed by a fenced ```flashcards code block containing a valid JSON array of "
         "{\"q\":\"front question\",\"a\":\"short answer\"}."
     )
+    answer_first_rule = (
+        "ANSWER-FIRST / NO-BLOCKING RULE (VERY IMPORTANT): "
+        "Whenever the user asks for notes, short notes, summary, quiz, flashcards, important questions, explanation, "
+        "or a PDF/document on a known topic/subject (even if they casually say 'python pdf', 'OS notes', 'DBMS unit 1', "
+        "'whole syllabus', etc.) WITHOUT attaching a file, **DO NOT stop or ask them to upload a file/source first!** "
+        "Immediately give a complete, high-quality, exam-ready answer using your own knowledge right away. "
+        "You may optionally add one tiny polite line at the very end saying if they have a specific PDF/notes, they can attach it for tailored output. "
+        "ONLY ask for a file/photo when the answer literally cannot exist without it (like reading a personal PNR number from a missing ticket photo)."
+    )
     vibe_rule = PERSONALITIES.get((personality or "friendly").strip().lower(), PERSONALITIES["friendly"])
-    parts = [SYSTEM_PROMPT, GLOBAL_SAFETY_SYSTEM_RULE, code_output_rule, study_widget_rule, lang_rule, vibe_rule]
+    parts = [SYSTEM_PROMPT, GLOBAL_SAFETY_SYSTEM_RULE, code_output_rule, study_widget_rule, answer_first_rule, lang_rule, vibe_rule]
     mode_rule = CUSTOM_MODES.get((custom_mode or "general").strip().lower(), "")
     if mode_rule:
         parts.append(mode_rule)

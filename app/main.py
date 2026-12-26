@@ -706,11 +706,10 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.6.2"
-APP_UPDATE_NOTES = "'Iska PDF/PPT/Excel bana do' now uses the exact current chat notes instead of creating an unrelated document!"
+APP_VERSION = "3.6.3"
+APP_UPDATE_NOTES = "No more asking for a PDF/source before giving notes — NEURON AI answers immediately using its own knowledge!"
 APP_CHANGELOG = [
-    "PDF, Word, Excel, PPT, and Chart generation now receive the active chat conversation context — saying 'iska pdf create kar do' builds a PDF from the exact notes/answers just discussed.",
-    "Document generation now also uses Admin's personal Gemini API key when configured.",
+    "Added Answer-First rule: asking for short notes, quizzes, flashcards, or explanations on a topic (even if you mention 'pdf' without attaching one) immediately gives the full answer instead of asking you to upload a source first.",
 ]
 
 
