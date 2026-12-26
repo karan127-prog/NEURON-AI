@@ -46,6 +46,7 @@
     selectedFileIds: new Set(),
     dismissedChatFileIds: new Set(),
     localFilePreviews: {},
+    pendingUploads: [],
     chats: [],
     activeChatId: null,
     messages: [],
@@ -1376,9 +1377,13 @@
 
   function renderAttachedChips() {
     const selected = state.files.filter((f) => state.selectedFileIds.has(f.id));
-    els.attachedCountPill.classList.toggle("hidden", selected.length === 0);
-    els.attachedCountPill.textContent = `${selected.length} file${selected.length === 1 ? "" : "s"} attached`;
-    if (!selected.length) {
+    const pendingInComposer = state.pendingUploads.filter((p) => !p.sentInMsg && !p.cancelled);
+    const totalCount = selected.length + pendingInComposer.length;
+    els.attachedCountPill.classList.toggle("hidden", totalCount === 0);
+    els.attachedCountPill.textContent = pendingInComposer.length
+      ? `Uploading ${pendingInComposer.length}…`
+      : `${totalCount} file${totalCount === 1 ? "" : "s"} attached`;
+    if (!totalCount) {
       els.attachedChips.classList.add("hidden");
       els.attachedChips.innerHTML = "";
       return;
@@ -1419,6 +1424,47 @@
         els.attachedChips.appendChild(chip);
       }
     }
+    for (const p of pendingInComposer) {
+      if (p.isImage) {
+        const wrap = document.createElement("div");
+        wrap.className = "chip-img-wrap";
+        wrap.title = p.status === "error" ? p.errorMsg || "Upload failed" : `Uploading ${p.name}…`;
+        const img = document.createElement("img");
+        if (p.previewUrl) img.src = p.previewUrl;
+        img.alt = p.name;
+        const ov = document.createElement("div");
+        ov.className = `upload-overlay${p.status === "error" ? " error" : ""}`;
+        ov.innerHTML =
+          p.status === "error"
+            ? '<span class="upload-error-badge">!</span>'
+            : '<span class="upload-spinner"></span>';
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "chip-img-remove";
+        rm.title = "Remove";
+        rm.textContent = "×";
+        rm.addEventListener("click", () => {
+          p.cancelled = true;
+          state.pendingUploads = state.pendingUploads.filter((x) => x.tempId !== p.tempId);
+          renderAttachedChips();
+        });
+        wrap.appendChild(img);
+        wrap.appendChild(ov);
+        wrap.appendChild(rm);
+        els.attachedChips.appendChild(wrap);
+      } else {
+        const chip = document.createElement("span");
+        chip.className = "chip";
+        const icon = p.status === "error" ? "!" : '<span class="upload-spinner sm"></span>';
+        chip.innerHTML = `${icon} ${escapeHtml(p.name)} <button type="button" title="Remove">×</button>`;
+        chip.querySelector("button").addEventListener("click", () => {
+          p.cancelled = true;
+          state.pendingUploads = state.pendingUploads.filter((x) => x.tempId !== p.tempId);
+          renderAttachedChips();
+        });
+        els.attachedChips.appendChild(chip);
+      }
+    }
   }
 
   function setUploadToast(msg) {
@@ -1438,26 +1484,69 @@
     }
     const files = Array.from(fileList || []);
     if (!files.length) return;
-    setUploadToast(`Uploading ${files.length} file${files.length > 1 ? "s" : ""}…`);
-    for (const file of files) {
-      const fd = new FormData();
-      fd.append("file", file);
-      try {
-        const res = await fetch("/api/upload", { method: "POST", body: fd });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "Upload failed");
-        if (data.file.kind === "image" || isImageName(data.file.original_name)) {
-          try {
-            state.localFilePreviews[data.file.id] = URL.createObjectURL(file);
-          } catch {}
-        }
-        state.selectedFileIds.add(data.file.id);
-        setUploadToast(`Added ${data.file.original_name}`);
-      } catch (err) {
-        setUploadToast(`Error: ${err.message}`);
+    // Show ALL thumbnails instantly with uploading spinner overlay (0 ms)!
+    const entries = files.map((file) => {
+      const isImg = (file.type && file.type.startsWith("image/")) || isImageName(file.name);
+      const tempId = `tmp_${uid()}`;
+      let previewUrl = "";
+      if (isImg) {
+        try {
+          previewUrl = URL.createObjectURL(file);
+          state.localFilePreviews[tempId] = previewUrl;
+        } catch {}
       }
-    }
+      const entry = {
+        tempId,
+        file,
+        name: file.name,
+        isImage: isImg,
+        previewUrl,
+        status: "uploading",
+        errorMsg: "",
+        serverFile: null,
+        sentInMsg: false,
+        cancelled: false,
+        promise: null,
+      };
+      state.pendingUploads.push(entry);
+      return entry;
+    });
+    renderAttachedChips();
+
+    const uploadPromises = entries.map((entry) => {
+      entry.promise = (async () => {
+        const fd = new FormData();
+        fd.append("file", entry.file);
+        try {
+          const res = await fetch("/api/upload", { method: "POST", body: fd });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "Upload failed");
+          entry.serverFile = data.file;
+          entry.status = "done";
+          if (entry.previewUrl) state.localFilePreviews[data.file.id] = entry.previewUrl;
+          // Ensure file appears immediately in state.files even before fetchFiles finishes
+          if (!state.files.some((f) => f.id === data.file.id)) state.files.unshift(data.file);
+          state.pendingUploads = state.pendingUploads.filter((x) => x.tempId !== entry.tempId);
+          if (!entry.cancelled && !entry.sentInMsg) {
+            state.selectedFileIds.add(data.file.id);
+          }
+          renderFiles();
+          renderAttachedChips();
+          return data.file;
+        } catch (err) {
+          entry.status = "error";
+          entry.errorMsg = err.message || "Upload failed";
+          if (!entry.sentInMsg) setUploadToast(`Error: ${entry.errorMsg}`);
+          renderAttachedChips();
+          return null;
+        }
+      })();
+      return entry.promise;
+    });
+
+    await Promise.all(uploadPromises);
     await fetchFiles();
+    renderAttachedChips();
     setTimeout(() => {
       if (els.uploadStatus.textContent.startsWith("Added")) setUploadToast("");
     }, 3000);
@@ -1547,28 +1636,47 @@
         const names = Array.isArray(msg.fileNames) ? msg.fileNames : [];
         const ids = Array.isArray(msg.fileIds) ? msg.fileIds : [];
         const kinds = Array.isArray(msg.fileKinds) ? msg.fileKinds : [];
+        const uploadingSet = new Set(Array.isArray(msg.uploadingFileIds) ? msg.uploadingFileIds : []);
+        const failedSet = new Set(Array.isArray(msg.failedFileIds) ? msg.failedFileIds : []);
         const byNameId = new Map();
         for (const f of state.files) {
           if (f.original_name && !byNameId.has(f.original_name)) byNameId.set(f.original_name, f.id);
         }
         const imgItems = [];
-        const otherNames = [];
+        const otherItems = [];
         names.forEach((n, i) => {
           const fid = ids[i] || byNameId.get(n) || "";
           const isImg = kinds[i] === "image" || isImageName(n);
-          if (isImg && fid) imgItems.push({ id: fid, name: n });
-          else otherNames.push(n);
+          if (isImg && fid) {
+            imgItems.push({
+              id: fid,
+              name: n,
+              uploading: uploadingSet.has(fid),
+              failed: failedSet.has(fid),
+            });
+          } else {
+            otherItems.push({ id: fid, name: n, uploading: uploadingSet.has(fid), failed: failedSet.has(fid) });
+          }
         });
         const imagesHtml = imgItems.length
           ? `<div class="msg-images-grid">${imgItems
-              .map(
-                (it) =>
-                  `<img class="msg-image-thumb" src="${escapeHtml(fileThumbSrc(it.id))}" alt="${escapeHtml(it.name)}" data-fid="${escapeHtml(it.id)}" data-fname="${escapeHtml(it.name)}" loading="lazy" />`
-              )
+              .map((it) => {
+                const ov = it.uploading
+                  ? '<div class="upload-overlay"><span class="upload-spinner"></span><span class="upload-overlay-label">Uploading…</span></div>'
+                  : it.failed
+                    ? '<div class="upload-overlay error"><span class="upload-error-badge">!</span><span class="upload-overlay-label">Failed</span></div>'
+                    : "";
+                return `<div class="msg-image-wrap"><img class="msg-image-thumb" src="${escapeHtml(fileThumbSrc(it.id))}" alt="${escapeHtml(it.name)}" data-fid="${escapeHtml(it.id)}" data-fname="${escapeHtml(it.name)}" loading="lazy" />${ov}</div>`;
+              })
               .join("")}</div>`
           : "";
-        const filesHtml = otherNames.length
-          ? `<div class="msg-files-tags">${otherNames.map((n) => `<span class="msg-file-tag">📎 ${escapeHtml(n)}</span>`).join("")}</div>`
+        const filesHtml = otherItems.length
+          ? `<div class="msg-files-tags">${otherItems
+              .map((it) => {
+                const prefix = it.uploading ? '<span class="upload-spinner sm"></span> ' : it.failed ? "⚠️ " : "📎 ";
+                return `<span class="msg-file-tag">${prefix}${escapeHtml(it.name)}</span>`;
+              })
+              .join("")}</div>`
           : "";
         const hasText = Boolean((msg.content || "").trim());
         const bubbleHtml =
@@ -1789,9 +1897,14 @@
     stopSpeaking();
     const text = (overrideText !== undefined ? overrideText : els.chatInput.value).trim();
     const selectedFiles = state.files.filter((f) => state.selectedFileIds.has(f.id));
-    if (!text && !selectedFiles.length) return;
+    const pendingToSend = state.pendingUploads.filter((p) => !p.sentInMsg && !p.cancelled && p.status !== "error");
+    if (!text && !selectedFiles.length && !pendingToSend.length) return;
 
-    const allImages = selectedFiles.length > 0 && selectedFiles.every((f) => f.kind === "image" || isImageName(f.original_name));
+    const totalAttachments = selectedFiles.length + pendingToSend.length;
+    const allImages =
+      totalAttachments > 0 &&
+      selectedFiles.every((f) => f.kind === "image" || isImageName(f.original_name)) &&
+      pendingToSend.every((p) => p.isImage);
     const apiMessage =
       text ||
       (allImages
@@ -1808,15 +1921,22 @@
       }))
       .filter((m) => m.content);
 
-    state.messages.push({
+    const userMsg = {
       role: "user",
       content: text,
-      fileNames: selectedFiles.map((f) => f.original_name),
-      fileIds: selectedFiles.map((f) => f.id),
-      fileKinds: selectedFiles.map((f) => (f.kind === "image" || isImageName(f.original_name) ? "image" : f.kind || "file")),
-    });
-    // Immediately clear composer attachments after sending — this chat remembers files silently behind the scenes!
+      fileNames: [...selectedFiles.map((f) => f.original_name), ...pendingToSend.map((p) => p.name)],
+      fileIds: [...selectedFiles.map((f) => f.id), ...pendingToSend.map((p) => p.tempId)],
+      fileKinds: [
+        ...selectedFiles.map((f) => (f.kind === "image" || isImageName(f.original_name) ? "image" : f.kind || "file")),
+        ...pendingToSend.map((p) => (p.isImage ? "image" : "file")),
+      ],
+      uploadingFileIds: pendingToSend.map((p) => p.tempId),
+      failedFileIds: [],
+    };
+    state.messages.push(userMsg);
+    // Immediately clear composer attachments after sending — still-uploading photos move straight into the chat with spinner!
     for (const f of selectedFiles) state.dismissedChatFileIds.delete(f.id);
+    for (const p of pendingToSend) p.sentInMsg = true;
     state.selectedFileIds.clear();
     renderFiles();
     renderAttachedChips();
@@ -1831,6 +1951,41 @@
     state.abortCtrl = new AbortController();
     setBusyUI(true);
     renderMessages();
+
+    // If user hit Send while photos were still uploading, wait for uploads to finish while showing spinner on the chat photo!
+    let resolvedFiles = [...selectedFiles];
+    if (pendingToSend.length) {
+      const results = await Promise.all(pendingToSend.map((p) => p.promise));
+      const newIds = [...userMsg.fileIds];
+      const newFailed = [];
+      pendingToSend.forEach((p, idx) => {
+        const uploaded = results[idx];
+        const pos = newIds.indexOf(p.tempId);
+        if (uploaded) {
+          if (pos !== -1) newIds[pos] = uploaded.id;
+          resolvedFiles.push(uploaded);
+          state.dismissedChatFileIds.delete(uploaded.id);
+        } else {
+          newFailed.push(p.tempId);
+        }
+      });
+      userMsg.fileIds = newIds;
+      userMsg.uploadingFileIds = [];
+      userMsg.failedFileIds = newFailed;
+      renderMessages();
+      if (!text && !resolvedFiles.length) {
+        state.messages.push({
+          role: "assistant",
+          content: "**Upload failed:** Could not upload the photo(s). Please re-attach and try again.",
+          isError: true,
+        });
+        state.abortCtrl = null;
+        setBusyUI(false);
+        syncActiveChat();
+        renderMessages();
+        return;
+      }
+    }
 
     const assistantMsg = {
       role: "assistant",
@@ -1858,7 +2013,7 @@
           personality: state.personality,
           custom_mode: state.customMode,
           create_kind: activeCreateKind,
-          file_ids: selectedFiles.map((f) => f.id),
+          file_ids: resolvedFiles.map((f) => f.id),
           context_file_ids: contextFiles.map((f) => f.id),
           history: historyForApi,
         }),

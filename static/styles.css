@@ -665,6 +665,76 @@ html, body {
   border-color: var(--border-strong);
 }
 
+.msg-image-wrap {
+  position: relative;
+  display: inline-block;
+  border-radius: 16px;
+  overflow: hidden;
+  line-height: 0;
+}
+
+.upload-overlay {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: rgba(10, 10, 10, 0.54);
+  backdrop-filter: blur(2px);
+  color: #f5f5f5;
+  pointer-events: none;
+}
+
+.upload-overlay.error {
+  background: rgba(18, 18, 18, 0.78);
+}
+
+.upload-spinner {
+  width: 24px;
+  height: 24px;
+  border-radius: 999px;
+  border: 2.5px solid rgba(255, 255, 255, 0.28);
+  border-top-color: #f5f5f5;
+  animation: neuron-spin 0.75s linear infinite;
+}
+
+.upload-spinner.sm {
+  width: 12px;
+  height: 12px;
+  border-width: 2px;
+}
+
+.upload-error-badge {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(255, 255, 255, 0.6);
+  background: rgba(30, 30, 30, 0.92);
+  color: #f5f5f5;
+  font-size: 0.85rem;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+
+.upload-overlay-label {
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  line-height: 1;
+  color: #e5e5e5;
+}
+
+@keyframes neuron-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .msg-row.user .msg-wrap {
   display: flex;
   flex-direction: column;
