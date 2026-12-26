@@ -4767,17 +4767,17 @@
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      const count = width < 768 ? 54 : 92;
+      const count = width < 768 ? 95 : 165;
       stars = Array.from({ length: count }, () => {
-        const bright = Math.random() > 0.82;
+        const bright = Math.random() > 0.78;
         return {
           x: Math.random() * width,
           y: Math.random() * height,
-          r: bright ? 0.95 + Math.random() * 0.45 : 0.45 + Math.random() * 0.5,
-          vx: (Math.random() - 0.5) * 0.08,
-          vy: -(0.04 + Math.random() * 0.11),
-          baseA: bright ? 0.34 + Math.random() * 0.24 : 0.14 + Math.random() * 0.20,
-          twinkleSpeed: 0.008 + Math.random() * 0.016,
+          r: bright ? 1.0 + Math.random() * 0.55 : 0.45 + Math.random() * 0.5,
+          vx: (Math.random() - 0.5) * 0.09,
+          vy: -(0.045 + Math.random() * 0.12),
+          baseA: bright ? 0.40 + Math.random() * 0.28 : 0.18 + Math.random() * 0.22,
+          twinkleSpeed: 0.008 + Math.random() * 0.018,
           phase: Math.random() * Math.PI * 2,
         };
       });
@@ -4800,7 +4800,7 @@
             if (s.x < -4) s.x = width + 4;
             if (s.x > width + 4) s.x = -4;
           }
-          const alpha = Math.max(0.06, Math.min(0.68, s.baseA + Math.sin(s.phase) * 0.12));
+          const alpha = Math.max(0.08, Math.min(0.78, s.baseA + Math.sin(s.phase) * 0.14));
           ctx.fillStyle = `rgba(255, 255, 255, ${alpha.toFixed(3)})`;
           ctx.beginPath();
           ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);

@@ -673,17 +673,10 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.5.0"
-APP_UPDATE_NOTES = "Gemini-style photo previews, instant upload spinners, sharper OCR reading, auto-remembered chat files, and subtle moving stars!"
+APP_VERSION = "3.5.1"
+APP_UPDATE_NOTES = "Richer, slightly brighter moving starfield across every chat background!"
 APP_CHANGELOG = [
-    "Gemini-style photo thumbnails inside the input box and right above chat message bubbles (tap any photo for full preview).",
-    "Send photo-only messages without typing any text — AI analyzes them automatically.",
-    "Instant uploading spinner overlay on photos in both the composer and chat bubbles (even if you hit Send before upload finishes).",
-    "Each chat silently remembers its uploaded photos/files for follow-up questions while keeping the composer & New Chat completely clean.",
-    "Dual-view auto-enhanced image OCR + stronger full vision model upgrade for sharper reading of 1 vs 7 and 6, 8, 9.",
-    "Stronger follow-up focus so NEURON AI stays strictly on the same topic/PNR instead of jumping to unrelated details.",
-    "Low-RAM JPEG decoding, EXIF auto-rotation, and empty-reply safety guard so blank bubbles never appear.",
-    "Subtle tiny moving monochrome stars across every chat background (including Personal Space).",
+    "Added more tiny moving stars in every chat and Personal Space (95 on mobile, 165 on desktop) with a slightly clearer twinkle.",
 ]
 
 
