@@ -911,12 +911,10 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.7.4"
-APP_UPDATE_NOTES = "Zero-clue Beta Rollout test build — only Admin & Beta testers can see v3.7.4 until published to all!"
+APP_VERSION = "3.7.5"
+APP_UPDATE_NOTES = "Beta accounts now display a clear '🧪 Beta' badge everywhere (sidebar, Account Switcher, and Admin Users list)!"
 APP_CHANGELOG = [
-    "Locked down /api/health and /api/version so regular users and logged-out guests get ZERO clue about unreleased beta builds.",
-    "Beta testers & Admin now see a clear 'BETA' indicator on pre-release updates before publishing.",
-    "Publishing an update now snapshots its release notes & changelog so regular users see the full What's New popup once released.",
+    "Saved Beta tester accounts now display a '🧪 Beta' badge next to their name in the sidebar, inside the Switch Account popup, and in the Admin Users list — just like Admin shows '👑 Admin'.",
 ]
 
 
@@ -1051,6 +1049,9 @@ def api_auth_me(request: Request, response: Response) -> Dict[str, Any]:
     if user and not user.get("accepted_version"):
         # First-time pin of existing legacy accounts to their effective version; future updates require explicit Update click
         user = set_user_accepted_version(user["username"], _effective_version_for_user(user))
+    if user:
+        user = dict(user)
+        user["is_beta"] = bool(user.get("role") != "admin" and _is_beta_user(user))
     if not user:
         raw_gid = (request.cookies.get(GUEST_COOKIE_NAME) or "").strip()
         if not raw_gid:
@@ -1321,10 +1322,12 @@ def api_list_saved_accounts(request: Request, response: Response) -> Dict[str, A
         valid_saved[actual_uname] = tok
         is_active = bool(cur_uname and actual_uname == cur_uname)
         is_admin = u.get("role") == "admin"
+        is_beta = bool(not is_admin and _is_beta_user(u))
         accounts_out.append({
             "username": u["username"],
             "display_name": u.get("display_name") or u["username"],
             "role": u.get("role", "user"),
+            "is_beta": is_beta,
             "is_active": is_active,
             "requires_pin": bool(is_admin and not is_active),
             "pin_set": _has_any_admin_switch_pin(u["username"]) if is_admin else False,
@@ -1445,7 +1448,12 @@ def api_set_user_api_key(
 
 @app.get("/api/admin/users")
 def api_admin_list_users(admin: Dict[str, Any] = Depends(require_admin)) -> Dict[str, Any]:
-    return {"users": list_all_users()}
+    users = []
+    for u in list_all_users():
+        item = dict(u)
+        item["is_beta"] = bool(item.get("role") != "admin" and _is_beta_user(item))
+        users.append(item)
+    return {"users": users}
 
 
 class AdminResetLimitsRequest(BaseModel):

@@ -2879,9 +2879,10 @@
     const u = state.user;
     if (!u) return;
     const isAdmin = u.role === "admin";
+    const isBeta = !isAdmin && Boolean(u.is_beta);
     const userVer = u.accepted_version || localStorage.getItem(APP_VERSION_KEY) || "0.0.0";
     els.userDisplayName.textContent = u.display_name || u.username;
-    els.userRoleBadge.textContent = isAdmin ? "👑 Admin" : "👤 User";
+    els.userRoleBadge.textContent = isAdmin ? "👑 Admin" : isBeta ? "🧪 Beta" : "👤 User";
     els.userAvatar.textContent = (u.display_name || u.username || "U").charAt(0).toUpperCase();
     document.querySelectorAll(".admin-only").forEach((el) => {
       el.classList.toggle("hidden", !isAdmin);
@@ -3078,10 +3079,12 @@
         const isSelf = u.username === state.user.username;
         const row = document.createElement("div");
         row.className = "admin-user-row";
+        const icon = u.role === "admin" ? "👑" : u.is_beta ? "🧪" : "👤";
+        const betaPill = u.is_beta ? ' <span class="cite-pill">Beta</span>' : "";
         row.innerHTML = `
           <div class="admin-user-info">
-            <div class="admin-user-title">${u.role === "admin" ? "👑" : "👤"} ${escapeHtml(u.display_name)} <span style="color:var(--text-muted);font-weight:500;">(@${escapeHtml(u.username)})</span></div>
-            <div class="admin-user-sub">Role: <strong>${escapeHtml(u.role)}</strong> · Today: ${u.usage_today || 0}${u.daily_limit ? `/${u.daily_limit}` : " (unlimited)"} · ${u.disabled ? "<span style='color:var(--danger)'>Disabled</span>" : "<span style='color:var(--success)'>Active</span>"}</div>
+            <div class="admin-user-title">${icon} ${escapeHtml(u.display_name)} <span style="color:var(--text-muted);font-weight:500;">(@${escapeHtml(u.username)})</span>${betaPill}</div>
+            <div class="admin-user-sub">Role: <strong>${escapeHtml(u.role)}${u.is_beta ? " · Beta" : ""}</strong> · Today: ${u.usage_today || 0}${u.daily_limit ? `/${u.daily_limit}` : " (unlimited)"} · ${u.disabled ? "<span style='color:var(--danger)'>Disabled</span>" : "<span style='color:var(--success)'>Active</span>"}</div>
           </div>
           <div class="admin-user-actions">
             ${
@@ -5608,7 +5611,7 @@
         const row = document.createElement("div");
         row.className = `account-switch-row${acc.is_active ? " active" : ""}`;
         const initial = (acc.display_name || acc.username || "U").trim().charAt(0).toUpperCase();
-        const roleLabel = acc.role === "admin" ? "👑 Admin" : "User";
+        const roleLabel = acc.role === "admin" ? "👑 Admin" : acc.is_beta ? "🧪 Beta" : "User";
         const badgeText = acc.is_active ? "Active" : acc.requires_pin ? "🔒 PIN" : "Switch";
         row.innerHTML = `
           <span class="user-avatar">${escapeHtml(initial)}</span>

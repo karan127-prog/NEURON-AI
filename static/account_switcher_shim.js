@@ -119,7 +119,7 @@
           const row = document.createElement("div");
           row.className = "ns-row" + (acc.is_active ? " active" : "");
           const ini = (acc.display_name || acc.username || "U").trim().charAt(0).toUpperCase();
-          const role = acc.role === "admin" ? "👑 Admin" : "User";
+          const role = acc.role === "admin" ? "👑 Admin" : acc.is_beta ? "🧪 Beta" : "User";
           const badge = acc.is_active ? "Active" : acc.requires_pin ? "🔒 PIN" : "Switch";
           row.innerHTML = `
             <span class="ns-av">${esc(ini)}</span>
