@@ -45,6 +45,7 @@
     files: [],
     selectedFileIds: new Set(),
     dismissedChatFileIds: new Set(),
+    localFilePreviews: {},
     chats: [],
     activeChatId: null,
     messages: [],
@@ -1365,13 +1366,19 @@
     return found;
   }
 
+  function isImageName(name) {
+    return /\.(png|jpe?g|webp|gif|bmp)$/i.test(String(name || ""));
+  }
+
+  function fileThumbSrc(fileId) {
+    return state.localFilePreviews[fileId] || `/api/files/${encodeURIComponent(fileId)}/raw`;
+  }
+
   function renderAttachedChips() {
     const selected = state.files.filter((f) => state.selectedFileIds.has(f.id));
-    const remembered = getChatContextFiles();
-    const totalCount = selected.length + remembered.length;
-    els.attachedCountPill.classList.toggle("hidden", totalCount === 0);
-    els.attachedCountPill.textContent = `${totalCount} file${totalCount === 1 ? "" : "s"} in chat`;
-    if (!totalCount) {
+    els.attachedCountPill.classList.toggle("hidden", selected.length === 0);
+    els.attachedCountPill.textContent = `${selected.length} file${selected.length === 1 ? "" : "s"} attached`;
+    if (!selected.length) {
       els.attachedChips.classList.add("hidden");
       els.attachedChips.innerHTML = "";
       return;
@@ -1379,26 +1386,38 @@
     els.attachedChips.classList.remove("hidden");
     els.attachedChips.innerHTML = "";
     for (const f of selected) {
-      const chip = document.createElement("span");
-      chip.className = "chip";
-      chip.innerHTML = `${fileIcon(f.kind)} ${escapeHtml(f.original_name)} <button type="button" title="Detach">×</button>`;
-      chip.querySelector("button").addEventListener("click", () => {
-        state.selectedFileIds.delete(f.id);
-        renderFiles();
-        renderAttachedChips();
-      });
-      els.attachedChips.appendChild(chip);
-    }
-    for (const f of remembered) {
-      const chip = document.createElement("span");
-      chip.className = "chip chip-context";
-      chip.title = "Remembered from earlier in this chat — click × to stop referencing it";
-      chip.innerHTML = `${fileIcon(f.kind)} ${escapeHtml(f.original_name)} <span class="chip-ctx-tag">in chat</span> <button type="button" title="Remove from chat context">×</button>`;
-      chip.querySelector("button").addEventListener("click", () => {
-        state.dismissedChatFileIds.add(f.id);
-        renderAttachedChips();
-      });
-      els.attachedChips.appendChild(chip);
+      const isImg = f.kind === "image" || isImageName(f.original_name);
+      if (isImg) {
+        const wrap = document.createElement("div");
+        wrap.className = "chip-img-wrap";
+        wrap.title = f.original_name;
+        const img = document.createElement("img");
+        img.src = fileThumbSrc(f.id);
+        img.alt = f.original_name;
+        const rm = document.createElement("button");
+        rm.type = "button";
+        rm.className = "chip-img-remove";
+        rm.title = "Remove photo";
+        rm.textContent = "×";
+        rm.addEventListener("click", () => {
+          state.selectedFileIds.delete(f.id);
+          renderFiles();
+          renderAttachedChips();
+        });
+        wrap.appendChild(img);
+        wrap.appendChild(rm);
+        els.attachedChips.appendChild(wrap);
+      } else {
+        const chip = document.createElement("span");
+        chip.className = "chip";
+        chip.innerHTML = `${fileIcon(f.kind)} ${escapeHtml(f.original_name)} <button type="button" title="Detach">×</button>`;
+        chip.querySelector("button").addEventListener("click", () => {
+          state.selectedFileIds.delete(f.id);
+          renderFiles();
+          renderAttachedChips();
+        });
+        els.attachedChips.appendChild(chip);
+      }
     }
   }
 
@@ -1427,6 +1446,11 @@
         const res = await fetch("/api/upload", { method: "POST", body: fd });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || "Upload failed");
+        if (data.file.kind === "image" || isImageName(data.file.original_name)) {
+          try {
+            state.localFilePreviews[data.file.id] = URL.createObjectURL(file);
+          } catch {}
+        }
         state.selectedFileIds.add(data.file.id);
         setUploadToast(`Added ${data.file.original_name}`);
       } catch (err) {
@@ -1520,24 +1544,72 @@
       row.dataset.msgIdx = String(idx);
 
       if (msg.role === "user") {
-        const filesHtml =
-          msg.fileNames && msg.fileNames.length
-            ? `<div class="msg-files-tags">${msg.fileNames.map((n) => `<span class="msg-file-tag">📎 ${escapeHtml(n)}</span>`).join("")}</div>`
+        const names = Array.isArray(msg.fileNames) ? msg.fileNames : [];
+        const ids = Array.isArray(msg.fileIds) ? msg.fileIds : [];
+        const kinds = Array.isArray(msg.fileKinds) ? msg.fileKinds : [];
+        const byNameId = new Map();
+        for (const f of state.files) {
+          if (f.original_name && !byNameId.has(f.original_name)) byNameId.set(f.original_name, f.id);
+        }
+        const imgItems = [];
+        const otherNames = [];
+        names.forEach((n, i) => {
+          const fid = ids[i] || byNameId.get(n) || "";
+          const isImg = kinds[i] === "image" || isImageName(n);
+          if (isImg && fid) imgItems.push({ id: fid, name: n });
+          else otherNames.push(n);
+        });
+        const imagesHtml = imgItems.length
+          ? `<div class="msg-images-grid">${imgItems
+              .map(
+                (it) =>
+                  `<img class="msg-image-thumb" src="${escapeHtml(fileThumbSrc(it.id))}" alt="${escapeHtml(it.name)}" data-fid="${escapeHtml(it.id)}" data-fname="${escapeHtml(it.name)}" loading="lazy" />`
+              )
+              .join("")}</div>`
+          : "";
+        const filesHtml = otherNames.length
+          ? `<div class="msg-files-tags">${otherNames.map((n) => `<span class="msg-file-tag">📎 ${escapeHtml(n)}</span>`).join("")}</div>`
+          : "";
+        const hasText = Boolean((msg.content || "").trim());
+        const bubbleHtml =
+          hasText || filesHtml
+            ? `<div class="bubble" dir="auto">${filesHtml}${hasText ? escapeHtml(msg.content).replace(/\n/g, "<br>") : ""}</div>`
             : "";
         row.innerHTML = `
           <div class="msg-wrap">
-            <div class="bubble" dir="auto">${filesHtml}${escapeHtml(msg.content).replace(/\n/g, "<br>")}</div>
+            ${imagesHtml}
+            ${bubbleHtml}
             <div class="msg-actions">
               <button type="button" class="msg-action-btn edit-btn" title="Edit and resend">✏️ Edit</button>
-              <button type="button" class="msg-action-btn copy-btn" title="Copy message">📋 Copy</button>
+              ${hasText ? '<button type="button" class="msg-action-btn copy-btn" title="Copy message">📋 Copy</button>' : ""}
             </div>
           </div>
         `;
-        row.querySelector(".copy-btn").addEventListener("click", async (e) => {
-          await navigator.clipboard.writeText(msg.content);
-          e.currentTarget.textContent = "✅ Copied";
-          setTimeout(() => (e.currentTarget.textContent = "📋 Copy"), 1200);
+        row.querySelectorAll(".msg-image-thumb").forEach((imgEl) => {
+          imgEl.addEventListener("error", () => {
+            const fallback = document.createElement("span");
+            fallback.className = "msg-file-tag";
+            fallback.textContent = `📎 ${imgEl.dataset.fname || "Image"}`;
+            imgEl.replaceWith(fallback);
+          });
+          imgEl.addEventListener("click", () => {
+            const fObj = state.files.find((f) => f.id === imgEl.dataset.fid);
+            if (fObj) openPreview(fObj);
+            else {
+              els.previewTitle.textContent = imgEl.dataset.fname || "Image";
+              els.previewBody.innerHTML = `<img src="${escapeHtml(imgEl.src)}" alt="" style="max-width:100%;border-radius:12px;" />`;
+              els.previewModal.classList.remove("hidden");
+            }
+          });
         });
+        const uCopyBtn = row.querySelector(".copy-btn");
+        if (uCopyBtn) {
+          uCopyBtn.addEventListener("click", async (e) => {
+            await navigator.clipboard.writeText(msg.content);
+            e.currentTarget.textContent = "✅ Copied";
+            setTimeout(() => (e.currentTarget.textContent = "📋 Copy"), 1200);
+          });
+        }
         row.querySelector(".edit-btn").addEventListener("click", () => {
           if (state.busy) return;
           els.chatInput.value = msg.content;
@@ -1716,22 +1788,34 @@
     if (state.busy) return;
     stopSpeaking();
     const text = (overrideText !== undefined ? overrideText : els.chatInput.value).trim();
-    if (!text) return;
-
     const selectedFiles = state.files.filter((f) => state.selectedFileIds.has(f.id));
+    if (!text && !selectedFiles.length) return;
+
+    const allImages = selectedFiles.length > 0 && selectedFiles.every((f) => f.kind === "image" || isImageName(f.original_name));
+    const apiMessage =
+      text ||
+      (allImages
+        ? "Examine the attached image(s) carefully and describe what is inside, extracting any important text or numbers accurately."
+        : "Please read and summarize the attached file(s).");
+
     const contextFiles = getChatContextFiles();
     const historyForApi = state.messages
       .filter((m) => !m.isError)
       .slice(-12)
-      .map((m) => ({ role: m.role, content: m.content }));
+      .map((m) => ({
+        role: m.role,
+        content: m.content || (m.fileNames && m.fileNames.length ? `[Attached: ${m.fileNames.join(", ")}]` : ""),
+      }))
+      .filter((m) => m.content);
 
     state.messages.push({
       role: "user",
       content: text,
       fileNames: selectedFiles.map((f) => f.original_name),
       fileIds: selectedFiles.map((f) => f.id),
+      fileKinds: selectedFiles.map((f) => (f.kind === "image" || isImageName(f.original_name) ? "image" : f.kind || "file")),
     });
-    // Clear composer attachment state after sending — this chat now remembers the file automatically!
+    // Immediately clear composer attachments after sending — this chat remembers files silently behind the scenes!
     for (const f of selectedFiles) state.dismissedChatFileIds.delete(f.id);
     state.selectedFileIds.clear();
     renderFiles();
@@ -1765,7 +1849,7 @@
         headers: { "Content-Type": "application/json" },
         signal: state.abortCtrl.signal,
         body: JSON.stringify({
-          message: text,
+          message: apiMessage,
           provider: state.provider,
           model: els.modelSelect.value || "auto",
           speed_mode: state.speedMode,

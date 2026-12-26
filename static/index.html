@@ -15,7 +15,7 @@
   <link rel="manifest" href="/static/manifest.json?v=47" />
   <link rel="icon" type="image/png" href="/static/icon-192.png?v=47" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=47" />
-  <link rel="stylesheet" href="/static/styles.css?v=52" />
+  <link rel="stylesheet" href="/static/styles.css?v=53" />
 </head>
 <body>
   <!-- Native-style App Launch Splash Screen -->
@@ -235,7 +235,6 @@
 
       <!-- Spacious Minimal Composer -->
       <div class="composer-wrap">
-        <div id="attached-chips" class="attached-chips hidden"></div>
         <div id="upload-status" class="upload-toast hidden"></div>
 
         <!-- Slash Command Palette (shown when typing /) -->
@@ -252,22 +251,25 @@
         </div>
 
         <div class="composer-box">
-          <input id="file-input" type="file" multiple hidden accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.pdf,.docx,.xlsx,.xlsm,.csv,.tsv,.txt,.md,.json,.log,.py,.js,.ts,.jsx,.tsx,.html,.css,.xml,.yaml,.yml,.ini,.cfg,.sql,.sh" />
-          <button id="attach-btn" class="icon-btn ghost-btn" title="Attach file (or Ctrl+V screenshot)">＋</button>
-          <button id="create-menu-btn" class="icon-btn ghost-btn" title="Create Image / Chart / PDF / Excel / PPT / Word">✨</button>
-          <textarea
-            id="chat-input"
-            rows="1"
-            placeholder="Ask NEURON AI"
-          ></textarea>
-          <button id="mic-btn" class="icon-btn ghost-btn" title="Voice input">🎤</button>
-          <button id="voice-call-btn" class="icon-btn ghost-btn voice-wave-btn" title="Live Voice Call Mode (hands-free)">
-            <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true"><rect x="4" y="9" width="2.2" height="6" rx="1.1"/><rect x="8.3" y="5" width="2.2" height="14" rx="1.1"/><rect x="12.6" y="7" width="2.2" height="10" rx="1.1"/><rect x="16.9" y="10" width="2.2" height="4" rx="1.1"/></svg>
-          </button>
-          <button id="stop-btn" class="stop-btn hidden" title="Stop generating">⏹</button>
-          <button id="send-btn" class="send-btn" title="Send">
-            <span>➤</span>
-          </button>
+          <div id="attached-chips" class="attached-chips hidden"></div>
+          <div class="composer-row">
+            <input id="file-input" type="file" multiple hidden accept=".png,.jpg,.jpeg,.webp,.gif,.bmp,.pdf,.docx,.xlsx,.xlsm,.csv,.tsv,.txt,.md,.json,.log,.py,.js,.ts,.jsx,.tsx,.html,.css,.xml,.yaml,.yml,.ini,.cfg,.sql,.sh" />
+            <button id="attach-btn" class="icon-btn ghost-btn" title="Attach file (or Ctrl+V screenshot)">＋</button>
+            <button id="create-menu-btn" class="icon-btn ghost-btn" title="Create Image / Chart / PDF / Excel / PPT / Word">✨</button>
+            <textarea
+              id="chat-input"
+              rows="1"
+              placeholder="Ask NEURON AI"
+            ></textarea>
+            <button id="mic-btn" class="icon-btn ghost-btn" title="Voice input">🎤</button>
+            <button id="voice-call-btn" class="icon-btn ghost-btn voice-wave-btn" title="Live Voice Call Mode (hands-free)">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="currentColor" aria-hidden="true"><rect x="4" y="9" width="2.2" height="6" rx="1.1"/><rect x="8.3" y="5" width="2.2" height="14" rx="1.1"/><rect x="12.6" y="7" width="2.2" height="10" rx="1.1"/><rect x="16.9" y="10" width="2.2" height="4" rx="1.1"/></svg>
+            </button>
+            <button id="stop-btn" class="stop-btn hidden" title="Stop generating">⏹</button>
+            <button id="send-btn" class="send-btn" title="Send">
+              <span>➤</span>
+            </button>
+          </div>
         </div>
 
         <div id="home-quick-chip" class="home-quick-chip">
@@ -1013,6 +1015,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=53"></script>
+  <script src="/static/app.js?v=54"></script>
 </body>
 </html>
