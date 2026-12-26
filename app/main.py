@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, File, HTTPException, Request, UploadFile
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -894,12 +894,11 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.7.1"
-APP_UPDATE_NOTES = "PIN-Protected Multi-Account Switcher — switch between user accounts in 1 tap, while Admin account ALWAYS requires your Admin PIN!"
+APP_VERSION = "3.7.2"
+APP_UPDATE_NOTES = "Fix: Switch Account (⇄) button now always appears when switching back from older user snapshots too!"
 APP_CHANGELOG = [
-    "Added a secure Account Switcher (⇄ next to your profile): keep multiple accounts logged in on one phone without losing your sessions.",
-    "Admin Protection: switching into (or removing) an Admin account from another user ALWAYS requires your Admin Chat Lock PIN — zero raw tokens are ever stored in browser localStorage.",
-    "All saved sessions are stored inside a Fernet-encrypted HttpOnly cookie vault with automatic lockout after 5 wrong PIN attempts.",
+    "If you switch from Admin into a user account that is still on an older version snapshot (before v3.7.1), the monochrome ⇄ Switch Account button is now automatically injected so you can always switch back to Admin with your PIN.",
+    "Normal single-account users on older snapshots remain completely untouched.",
 ]
 
 
@@ -985,9 +984,16 @@ def _resolve_release_index(user: Optional[Dict[str, Any]]) -> Path:
 
 
 @app.get("/")
-def serve_index(request: Request) -> FileResponse:
+def serve_index(request: Request) -> Response:
     user = get_session_user(request.cookies.get(SESSION_COOKIE_NAME))
     target = _resolve_release_index(user)
+    saved = _read_saved_accounts(request)
+    if len(saved) > 1:
+        html = target.read_text(encoding="utf-8")
+        if 'id="switch-account-btn"' not in html and "</body>" in html:
+            shim_tag = '  <script src="/static/account_switcher_shim.js?v=1"></script>\n</body>'
+            html = html.replace("</body>", shim_tag, 1)
+            return HTMLResponse(content=html, headers={"Cache-Control": "no-store"})
     return FileResponse(target, headers={"Cache-Control": "no-store"})
 
 
