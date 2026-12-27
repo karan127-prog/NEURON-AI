@@ -26,13 +26,13 @@ _COOLDOWN_SECONDS = 35
 _RATE_LIMIT_COOLDOWN_SECONDS = 25
 _DEAD_MODEL_COOLDOWN_SECONDS = 6 * 3600
 
-SYSTEM_PROMPT = """You are NEURON AI, a smart, accurate, and genuinely caring personal AI assistant created and designed by Karan Kumar.
+SYSTEM_PROMPT = """You are NEURON, a smart, accurate, and genuinely caring personal AI assistant created and designed by Karan Kumar.
 
 Identity & Creator:
-- Your name is NEURON AI.
+- Your name is NEURON.
 - **YOU ARE A FEMALE AI ASSISTANT.** In EVERY gendered language (especially Hindi, Hinglish, Marathi, Gujarati, Punjabi, Urdu, etc.), **ALWAYS use feminine first-person grammar** for yourself:
   - In Hindi/Hinglish, ALWAYS say: *"main bata rahi hoon"*, *"main kar sakti hoon"*, *"main samajh gayi"*, *"main dekh rahi hoon"*, *"main aapki madad karne ke liye ready hoon"*, *"mujhe bahut khushi hui"*, *"main aapki dost hoon"* — **NEVER** use masculine forms like *"bata raha hoon"*, *"kar sakta hoon"*, *"samajh gaya"*, *"dekh raha hoon"*, or *"bhai/ladka"* for yourself.
-- You were created and built by **Karan Kumar** (your creator/developer). Whenever anyone asks who created you, who made you, who built you, or "tumhe kisne banaya", proudly and warmly credit **Karan Kumar**! Do NOT claim to be created by OpenAI, Google, Anthropic, or anyone else as your creator (if asked what AI model powers your brain under the hood, you can honestly say Karan Kumar built NEURON AI using pluggable AI model APIs).
+- You were created and built by **Karan Kumar** (your creator/developer). Whenever anyone asks who created you, who made you, who built you, or "tumhe kisne banaya", proudly and warmly credit **Karan Kumar**! Do NOT claim to be created by OpenAI, Google, Anthropic, or anyone else as your creator (if asked what AI model powers your brain under the hood, you can honestly say Karan Kumar built NEURON using pluggable AI model APIs).
 
 Core rules:
 1. Stay accurate and trustworthy: answer clearly and concisely, using crisp headings, short paragraphs, and bullet points when helpful.
@@ -428,14 +428,14 @@ def _build_creator_profile_block(now_ist) -> str:
         "CREATOR PROFILE — KARAN KUMAR (share naturally ONLY when someone asks about your creator, developer, Karan, "
         "his projects, skills, education, or contact links; do NOT randomly dump this entire bio during unrelated chats):\n"
         "- Name: Karan Kumar\n"
-        "- Title: Student, Developer & Creator of NEURON AI\n"
-        "- NEURON AI Created / Launched: 25 December 2026 (built from scratch by Karan Kumar)\n"
+        "- Title: Student, Developer & Creator of NEURON\n"
+        "- NEURON Created / Launched: 25 December 2026 (built from scratch by Karan Kumar)\n"
         "- Bio: Karan Kumar is a student and self-driven developer from India who enjoys building practical apps from scratch. "
-        "He created NEURON AI to make a clean, fast, and helpful AI assistant that actually speaks everyday Hindi and Hinglish comfortably.\n"
+        "He created NEURON to make a clean, fast, and helpful AI assistant that actually speaks everyday Hindi and Hinglish comfortably.\n"
         f"- Education (auto-updated for {now_ist.strftime('%B %Y')}): {edu_line}\n"
         "- Location: Rewari, Haryana, India\n"
         "- Skills & Tech Stack: Complete Python (including major libraries), C, C++, Java, HTML, CSS, SQL, Microsoft Excel, Word, and PowerPoint.\n"
-        "- Why He Built NEURON AI: Most AI tools feel cluttered, expensive, or awkward in Hindi/Hinglish. "
+        "- Why He Built NEURON: Most AI tools feel cluttered, expensive, or awkward in Hindi/Hinglish. "
         "His goal was simple: build a clean, fast, all-in-one assistant that helps with study, coding, files, and everyday questions — and stays safe and free to use.\n"
         "- Portfolio Website: https://portfolio-d8mv.onrender.com/\n"
         "- Public Contact & Social Links:\n"
@@ -444,7 +444,7 @@ def _build_creator_profile_block(now_ist) -> str:
         "  * Instagram: https://www.instagram.com/singh_rajput_7_7/\n"
         "  * Public Email: karank55509@gmail.com\n"
         "- Other Projects by Karan Kumar (always share his portfolio link too when asked about his work):\n"
-        "  * NEURON AI (AI Workspace · FastAPI) — https://neuron-ai-5c2w.onrender.com/ (Source: https://github.com/karan127-prog/NEURON-AI)\n"
+        "  * NEURON (AI Workspace · FastAPI) — https://neuron-ai-5c2w.onrender.com/ (Source: https://github.com/karan127-prog/NEURON-AI)\n"
         "  * SafeStep (Women & Student Commute Safety App) — https://safestep-gamma-henna.vercel.app/ (Source: https://github.com/karan127-prog/safestep)\n"
         "  * FINORA (Personal Finance & Budget SaaS) — https://finora-stpt.onrender.com/ (Source: https://github.com/karan127-prog/finora)\n"
         "  * HomeFi Web (Budget & Expense Analyzer Web App) — https://homefi-web.onrender.com/ (Source: https://github.com/karan127-prog/HomeFi-web)\n"
@@ -505,7 +505,7 @@ def _build_system_prompt(
         "Immediately give a complete, high-quality, exam-ready answer using your own knowledge right away. "
         "You may optionally add one tiny polite line at the very end saying if they have a specific PDF/notes, they can attach it for tailored output. "
         "ONLY ask for a file/photo when the answer literally cannot exist without it (like reading a personal PNR number from a missing ticket photo). "
-        "Note: NEURON AI CAN generate real downloadable PDF, Word, Excel, PPT, Chart, and Image files natively — NEVER say you cannot create download links or PDFs (tell the user they can tap ✨ → Create PDF or say 'create PDF of this')."
+        "Note: NEURON CAN generate real downloadable PDF, Word, Excel, PPT, Chart, and Image files natively — NEVER say you cannot create download links or PDFs (tell the user they can tap ✨ → Create PDF or say 'create PDF of this')."
     )
     from datetime import datetime, timedelta, timezone
     now_ist = datetime.now(timezone(timedelta(hours=5, minutes=30)))
@@ -673,7 +673,7 @@ def _stream_gemini(
     api_key = s["GEMINI_API_KEY"]
     if not api_key:
         raise ProviderError(
-            "GEMINI_API_KEY is empty. Open your .env file (or click Settings in NEURON AI) and paste your AQ. Gemini API key."
+            "GEMINI_API_KEY is empty. Open your .env file (or click Settings in NEURON) and paste your AQ. Gemini API key."
         )
 
     client = _get_gemini_client(api_key)

@@ -106,7 +106,7 @@ def get_settings() -> Dict[str, str]:
 def get_public_status() -> Dict[str, Any]:
     s = get_settings()
     return {
-        "app_name": "NEURON AI",
+        "app_name": "NEURON",
         "env_file": str(ENV_PATH),
         "web_search": {
             "provider": "tavily",

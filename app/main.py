@@ -163,7 +163,7 @@ def _memory_prompt_text(user: Dict[str, Any]) -> str:
     mem = _load_memory(user["username"], is_admin=(user.get("role") == "admin"))
     lines: List[str] = [f"- Current user's name: {user.get('display_name') or user['username']} (role: {user.get('role', 'user')})"]
     if mem["creator"] and mem["creator"] != "Karan Kumar":
-        lines.append(f"- Creator/Builder of NEURON AI: {mem['creator']}")
+        lines.append(f"- Creator/Builder of NEURON: {mem['creator']}")
     for it in mem["items"]:
         lines.append(f"- {it}")
     return "\n".join(lines)
@@ -181,7 +181,7 @@ def _user_safe_status(user: Dict[str, Any]) -> Dict[str, Any]:
         return raw
     # Hide sensitive key previews, account IDs, and local paths from non-admin users!
     return {
-        "app_name": "NEURON AI",
+        "app_name": "NEURON",
         "web_search": {"provider": "tavily", "configured": raw["web_search"]["configured"]},
         "image_gen": {"provider": raw["image_gen"]["provider"], "cloudflare_configured": raw["image_gen"]["cloudflare_configured"]},
         "tts": {"provider": raw["tts"]["provider"], "sarvam_configured": raw["tts"]["sarvam_configured"]},
@@ -192,7 +192,7 @@ def _user_safe_status(user: Dict[str, Any]) -> Dict[str, Any]:
         },
     }
 
-app = FastAPI(title="NEURON AI", version="1.0.0")
+app = FastAPI(title="NEURON", version="1.0.0")
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
@@ -378,7 +378,7 @@ def _run_generation(
         doc_context = (
             "PREVIOUS CONVERSATION CONTEXT (IMPORTANT: if the user says 'iska', 'this', 'above', 'these notes', "
             "'convert this', or asks to make a PDF/Word/Excel/PPT from what was just discussed, build the document "
-            "STRICTLY from this conversation context — do NOT invent an unrelated topic like a NEURON AI guide!):\n\n"
+            "STRICTLY from this conversation context — do NOT invent an unrelated topic like a NEURON guide!):\n\n"
             f"{chat_ctx}\n\n---\n\n{doc_context}"
         ).strip()
     spec_prompt = build_spec_prompt(kind, prompt, lang_label, target_count=target_count)
@@ -911,11 +911,11 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.8.4"
-APP_UPDATE_NOTES = "NEURON AI now opens on a fresh New Chat screen every time you reopen the app!"
+APP_VERSION = "3.9.0"
+APP_UPDATE_NOTES = "Meet our clean new brand name: NEURON (short, sharp & simple)!"
 APP_CHANGELOG = [
-    "Whenever you close and reopen (or refresh) NEURON AI, it now starts cleanly on a fresh New Chat screen with a new personalized greeting instead of reopening the last chat.",
-    "All your previous chats stay safely saved in the left sidebar — tap any chat anytime to continue it.",
+    "Renamed the assistant across the entire app, splash screen, login modal, settings, voice UI, shared links, PDF/Word/PPT exports, emails, and AI identity from 'NEURON AI' to 'NEURON'.",
+    "All URLs, accounts, chats, encryption keys, and saved files remain 100% unchanged and safe.",
 ]
 
 
@@ -963,7 +963,7 @@ def api_health() -> Dict[str, str]:
     """Instant, zero-DB health check for Render (never leaks beta APP_VERSION and never stalls on DB cold-starts)."""
     return {
         "status": "ok",
-        "app": "NEURON AI",
+        "app": "NEURON",
         "db": "postgresql" if is_postgres() else "sqlite",
         "key_source": get_key_source(),
     }
@@ -990,7 +990,7 @@ def api_version(request: Request) -> Dict[str, Any]:
         "version": eff_ver,
         "notes": notes,
         "changelog": changelog,
-        "app": "NEURON AI",
+        "app": "NEURON",
     }
     # Only expose beta metadata to Admin/beta testers — zero clues for regular users or guests!
     if is_beta and eff_ver != pub_ver:
@@ -1739,13 +1739,13 @@ def serve_shared_chat(token: str) -> Response:
     data = db_get_shared_chat(token)
     if not data:
         return HTMLResponse(
-            "<html><body style='background:#0a0a0a;color:#e5e5e5;font-family:system-ui;padding:40px;text-align:center;'><h2>Shared chat not found</h2><a href='/' style='color:#fff;'>Open NEURON AI</a></body></html>",
+            "<html><body style='background:#0a0a0a;color:#e5e5e5;font-family:system-ui;padding:40px;text-align:center;'><h2>Shared chat not found</h2><a href='/' style='color:#fff;'>Open NEURON</a></body></html>",
             status_code=404,
         )
     rows_html = []
     for m in data.get("messages") or []:
         is_user = m.get("role") == "user"
-        who = "You" if is_user else "NEURON AI"
+        who = "You" if is_user else "NEURON"
         bg = "#262626" if is_user else "#141414"
         content = _html.escape(str(m.get("content") or "")).replace("\n", "<br>")
         rows_html.append(
@@ -1755,12 +1755,12 @@ def serve_shared_chat(token: str) -> Response:
         )
     title_esc = _html.escape(str(data.get("title") or "Shared Chat"))
     page = f"""<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1.0">
-    <title>{title_esc} — NEURON AI</title><meta name="theme-color" content="#0a0a0a"></head>
+    <title>{title_esc} — NEURON</title><meta name="theme-color" content="#0a0a0a"></head>
     <body style="margin:0;padding:24px 14px 50px;background:#0a0a0a;color:#e5e5e5;font-family:system-ui,-apple-system,sans-serif;">
     <main style="max-width:740px;margin:0 auto;">
     <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:20px;padding-bottom:14px;border-bottom:1px solid rgba(255,255,255,0.1);">
-      <div><h1 style="margin:0;font-size:1.3rem;color:#f5f5f5;">{title_esc}</h1><div style="font-size:12px;color:#9a9a9a;margin-top:4px;">Read-only chat shared via NEURON AI</div></div>
-      <a href="/" style="background:#e5e5e5;color:#0a0a0a;padding:8px 14px;border-radius:999px;font-size:12px;font-weight:700;text-decoration:none;">Open NEURON AI</a>
+      <div><h1 style="margin:0;font-size:1.3rem;color:#f5f5f5;">{title_esc}</h1><div style="font-size:12px;color:#9a9a9a;margin-top:4px;">Read-only chat shared via NEURON</div></div>
+      <a href="/" style="background:#e5e5e5;color:#0a0a0a;padding:8px 14px;border-radius:999px;font-size:12px;font-weight:700;text-decoration:none;">Open NEURON</a>
     </div>{''.join(rows_html)}</main></body></html>"""
     return HTMLResponse(page)
 
@@ -1887,20 +1887,20 @@ def api_export_chat(
         if not _verify_unlock_token(tok, user["username"], chat_id):
             raise HTTPException(status_code=403, detail="Unlock this private chat first to export it.")
 
-    title = chat.get("title") or "NEURON AI Chat"
+    title = chat.get("title") or "NEURON Chat"
     slug = _safe_slug(title, "neuron_chat")
     if fmt == "pdf":
         sections = []
         for m in chat.get("messages") or []:
-            who = "You" if m.get("role") == "user" else "NEURON AI"
+            who = "You" if m.get("role") == "user" else "NEURON"
             sections.append({"heading": who, "paragraphs": [str(m.get("content") or "")]})
         out_path = GENERATED_DIR / f"export_{uuid.uuid4().hex[:8]}_{slug}.pdf"
-        create_pdf_file({"title": title, "subtitle": "Exported from NEURON AI", "sections": sections}, out_path)
+        create_pdf_file({"title": title, "subtitle": "Exported from NEURON", "sections": sections}, out_path)
         return FileResponse(out_path, media_type="application/pdf", filename=f"{slug}.pdf")
 
-    lines = [f"# {title}", "", "*Exported from NEURON AI*", ""]
+    lines = [f"# {title}", "", "*Exported from NEURON*", ""]
     for m in chat.get("messages") or []:
-        who = "You" if m.get("role") == "user" else "NEURON AI"
+        who = "You" if m.get("role") == "user" else "NEURON"
         lines.append(f"## {who}")
         lines.append(str(m.get("content") or ""))
         lines.append("")
@@ -2340,7 +2340,7 @@ def api_chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse
             due_str = time.strftime("%I:%M %p, %d %b", time.localtime(r_due))
 
             def rem_event():
-                reply = f"⏰ Got it! I’ve set a reminder for **{due_str}**:\n\n> **{r_text}**\n\nI’ll notify you right here inside NEURON AI when it’s time! 😊"
+                reply = f"⏰ Got it! I’ve set a reminder for **{due_str}**:\n\n> **{r_text}**\n\nI’ll notify you right here inside NEURON when it’s time! 😊"
                 yield json.dumps({"type": "reminder", "reminder": rem}, ensure_ascii=False) + "\n"
                 yield json.dumps({"type": "chunk", "text": reply}, ensure_ascii=False) + "\n"
                 yield json.dumps({"type": "done", "provider": "neuron", "model": "reminders", "sources": [], "web_sources": [], "ttft_ms": 5, "elapsed_ms": 5}, ensure_ascii=False) + "\n"

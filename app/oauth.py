@@ -279,15 +279,15 @@ def _hash_email_otp(otp: str, salt_hex: str) -> str:
 
 def _send_email_otp_message(email: str, otp: str) -> str:
     s = get_settings()
-    subject = f"{otp} is your NEURON AI login code"
+    subject = f"{otp} is your NEURON login code"
     text_body = (
-        f"Your NEURON AI login code is: {otp}\n\n"
+        f"Your NEURON login code is: {otp}\n\n"
         "This code expires in 5 minutes. If you didn't request this, you can safely ignore this email."
     )
     html_body = (
         "<div style='font-family:system-ui,sans-serif;max-width:440px;margin:0 auto;padding:24px;"
         "background:#141414;color:#f5f5f5;border-radius:16px;border:1px solid #2e2e2e;'>"
-        "<h2 style='margin:0 0 8px;font-weight:600;'>NEURON AI</h2>"
+        "<h2 style='margin:0 0 8px;font-weight:600;'>NEURON</h2>"
         "<p style='color:#a3a3a3;margin:0 0 18px;'>Use this code to log in or sign up:</p>"
         f"<div style='font-size:32px;letter-spacing:8px;font-weight:700;padding:14px;text-align:center;"
         f"background:#0a0a0a;border:1px solid #404040;border-radius:12px;'>{otp}</div>"
@@ -297,7 +297,7 @@ def _send_email_otp_message(email: str, otp: str) -> str:
 
     resend_key = s.get("RESEND_API_KEY", "").strip()
     if resend_key:
-        sender = s.get("EMAIL_FROM", "").strip() or "NEURON AI <onboarding@resend.dev>"
+        sender = s.get("EMAIL_FROM", "").strip() or "NEURON <onboarding@resend.dev>"
         with httpx.Client(timeout=12.0) as client:
             r = client.post(
                 "https://api.resend.com/emails",

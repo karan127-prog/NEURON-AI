@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
-  <title>NEURON AI</title>
+  <title>NEURON</title>
   <meta name="theme-color" content="#0a0a0a" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="NEURON AI" />
+  <meta name="apple-mobile-web-app-title" content="NEURON" />
   <link rel="apple-touch-icon" href="/static/icon-192.png?v=47" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700;800&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
-  <link rel="manifest" href="/static/manifest.json?v=47" />
+  <link rel="manifest" href="/static/manifest.json?v=48" />
   <link rel="icon" type="image/png" href="/static/icon-192.png?v=47" />
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=47" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
@@ -26,8 +26,8 @@
   <!-- Native-style App Launch Splash Screen -->
   <div id="app-splash" class="app-splash" aria-hidden="true">
     <div class="splash-inner">
-      <img class="splash-logo" src="/static/icon.svg?v=47" alt="NEURON AI" width="56" height="56" style="border-radius:14px;" />
-      <div class="splash-title">NEURON <span>AI</span></div>
+      <img class="splash-logo" src="/static/icon.svg?v=47" alt="NEURON" width="56" height="56" style="border-radius:14px;" />
+      <div class="splash-title">NEURON</div>
     </div>
   </div>
 
@@ -46,7 +46,7 @@
   <div id="drop-overlay" class="drop-overlay hidden">
     <div class="drop-overlay-card">
       <div class="drop-icon">⬆️</div>
-      <h2>Drop files for NEURON AI</h2>
+      <h2>Drop files for NEURON</h2>
       <p>Images, PDF, Word, Excel/CSV, Text &amp; Code</p>
     </div>
   </div>
@@ -127,7 +127,7 @@
         <div class="logo-mark" aria-hidden="true">
           <img src="/static/icon.svg?v=47" alt="" width="32" height="32" style="display:block;width:100%;height:100%;border-radius:8px;" />
         </div>
-        <div class="brand-name">NEURON <span>AI</span></div>
+        <div class="brand-name">NEURON</div>
         <button id="mobile-drawer-close" class="icon-btn ghost-btn mobile-only" type="button" aria-label="Close menu" style="margin-left:auto;">✕</button>
       </div>
 
@@ -200,7 +200,7 @@
       <header class="topbar">
         <div class="topbar-left">
           <button id="mobile-menu-btn" class="icon-btn ghost-btn mobile-only" type="button" aria-label="Open menu">☰</button>
-          <span id="active-brain-pill" class="status-pill authed-only">NEURON AI</span>
+          <span id="active-brain-pill" class="status-pill authed-only">NEURON</span>
           <span id="attached-count-pill" class="status-pill muted hidden">0 files</span>
         </div>
         <div class="topbar-right">
@@ -268,7 +268,7 @@
             <textarea
               id="chat-input"
               rows="1"
-              placeholder="Ask NEURON AI"
+              placeholder="Ask NEURON"
             ></textarea>
             <button id="mic-btn" class="icon-btn ghost-btn" title="Voice input">🎤</button>
             <button id="voice-call-btn" class="icon-btn ghost-btn voice-wave-btn" title="Live Voice Call Mode (hands-free)">
@@ -287,7 +287,7 @@
       </div>
       <div id="guest-footer" class="guest-footer guest-only hidden">
         <span id="guest-quota-pill" class="guest-quota-pill">4 free messages left</span>
-        <span class="guest-disclaimer">NEURON AI can make mistakes. By continuing, you agree to our <a href="/privacy">Privacy Policy</a>.</span>
+        <span class="guest-disclaimer">NEURON can make mistakes. By continuing, you agree to our <a href="/privacy">Privacy Policy</a>.</span>
       </div>
     </main>
   </div>
@@ -319,7 +319,7 @@
       </div>
 
       <div class="ps-sidebar-footer">
-        <button id="ps-back-chat-btn" class="btn btn-secondary" style="flex:1;" type="button">← NEURON AI</button>
+        <button id="ps-back-chat-btn" class="btn btn-secondary" style="flex:1;" type="button">← NEURON</button>
         <button id="ps-lock-exit-btn" class="icon-btn" type="button" title="Lock &amp; Exit Personal Space">🔒</button>
       </div>
     </aside>
@@ -544,7 +544,7 @@
             <div class="settings-group-title">App &amp; Updates</div>
             <div class="chat-lock-row app-update-card">
               <div>
-                <strong id="app-version-label">NEURON AI App</strong>
+                <strong id="app-version-label">NEURON App</strong>
                 <div id="app-update-status" class="field-help">Auto-updates enabled via server sync.</div>
               </div>
               <div class="row-actions">
@@ -634,7 +634,7 @@
             <div class="form-group">
               <label for="mem-creator">Creator / Builder Name</label>
               <input id="mem-creator" type="text" class="input-text" placeholder="Karan Kumar" />
-              <div class="field-help">NEURON AI proudly credits this creator whenever asked who built it.</div>
+              <div class="field-help">NEURON proudly credits this creator whenever asked who built it.</div>
             </div>
 
             <div class="form-group">
@@ -768,7 +768,7 @@
           <div class="form-group">
             <label>Email OTP — Resend API (Free) <span id="cfg-resend-preview" class="key-preview"></span></label>
             <input id="cfg-resend-key" type="password" class="input-text" placeholder="RESEND_API_KEY (leave blank to keep)" autocomplete="off" />
-            <input id="cfg-email-from" type="text" class="input-text" placeholder="EMAIL_FROM (optional, e.g. NEURON AI <login@domain.com>)" autocomplete="off" />
+            <input id="cfg-email-from" type="text" class="input-text" placeholder="EMAIL_FROM (optional, e.g. NEURON <login@domain.com>)" autocomplete="off" />
           </div>
 
           <div class="form-group">
@@ -891,7 +891,7 @@
   <!-- Hands-Free Live Voice Call Overlay -->
   <div id="voice-call-overlay" class="voice-call-overlay hidden" role="dialog" aria-modal="true">
     <div class="voice-call-card">
-      <div class="voice-call-title">NEURON AI · Live Voice</div>
+      <div class="voice-call-title">NEURON · Live Voice</div>
       <div id="voice-orb" class="voice-orb idle">
         <div class="voice-orb-core"></div>
       </div>
@@ -1098,6 +1098,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=68"></script>
+  <script src="/static/app.js?v=69"></script>
 </body>
 </html>

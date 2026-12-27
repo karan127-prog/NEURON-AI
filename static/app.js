@@ -1109,7 +1109,7 @@
     els.memCreator.disabled = !isAdmin;
     const items = state.memory.items || [];
     if (!items.length) {
-      els.memList.innerHTML = '<div class="empty-history">No saved memories yet. Add a fact above so NEURON AI remembers it in every chat!</div>';
+      els.memList.innerHTML = '<div class="empty-history">No saved memories yet. Add a fact above so NEURON remembers it in every chat!</div>';
       return;
     }
     els.memList.innerHTML = "";
@@ -1138,7 +1138,7 @@
       });
       if (!res.ok) throw new Error("Failed to save memory");
       state.memory = await res.json();
-      els.memFeedback.textContent = "Saved! NEURON AI will remember this across every chat. 😊";
+      els.memFeedback.textContent = "Saved! NEURON will remember this across every chat. 😊";
       els.memFeedback.className = "settings-feedback ok";
     } catch (err) {
       els.memFeedback.textContent = err.message;
@@ -1435,7 +1435,7 @@
 
     const langObj = state.languages.find((l) => l.code === state.language);
     const shortLang = langObj ? langObj.label.split(" (")[0] : "";
-    const parts = ["NEURON AI"];
+    const parts = ["NEURON"];
     if (state.personality === "romantic") parts.push("💕 Romantic");
     if (state.language !== "en" && shortLang) parts.push(shortLang);
     if (state.customMode !== "general") parts.push(state.customMode);
@@ -2260,7 +2260,7 @@
     const activeCreateKind = state.createKind;
     state.createKind = null;
     document.querySelectorAll(".create-pill").forEach((b) => b.classList.remove("active"));
-    els.chatInput.placeholder = "Message NEURON AI...";
+    els.chatInput.placeholder = "Message NEURON...";
 
     els.chatInput.value = "";
     els.chatInput.style.height = "auto";
@@ -2623,7 +2623,7 @@
   function renderReminders() {
     if (!els.remList) return;
     if (!state.reminders.length) {
-      els.remList.innerHTML = '<div class="empty-history">No reminders yet. Add one above or ask NEURON AI in chat!</div>';
+      els.remList.innerHTML = '<div class="empty-history">No reminders yet. Add one above or ask NEURON in chat!</div>';
       return;
     }
     els.remList.innerHTML = "";
@@ -3319,7 +3319,7 @@
   });
 
   const createPlaceholders = {
-    image: "Describe the image you want NEURON AI to create…",
+    image: "Describe the image you want NEURON to create…",
     chart: "Describe the bar/line/pie chart (use attached Excel/CSV or give data)…",
     pdf: "Describe the PDF document you want to create (e.g. Resume, Study Notes, Project Report)…",
     xlsx: "Describe the Excel sheet (e.g. Monthly Budget with formulas, Marksheet, Sales Tracker)…",
@@ -3333,7 +3333,7 @@
       if (state.createKind === kind) {
         state.createKind = null;
         pill.classList.remove("active");
-        els.chatInput.placeholder = "Message NEURON AI...";
+        els.chatInput.placeholder = "Message NEURON...";
       } else {
         state.createKind = kind;
         document.querySelectorAll(".create-pill").forEach((b) => b.classList.toggle("active", b === pill));
@@ -3897,11 +3897,11 @@
       alert("Start a chat first to export it!");
       return;
     }
-    const chatTitle = state.chats.find((c) => c.id === state.activeChatId)?.title || "NEURON AI Chat";
+    const chatTitle = state.chats.find((c) => c.id === state.activeChatId)?.title || "NEURON Chat";
     const bodyHtml = state.messages
       .filter((m) => !m.isError)
       .map((m) => {
-        const who = m.role === "user" ? "You" : "NEURON AI";
+        const who = m.role === "user" ? "You" : "NEURON";
         const contentHtml = m.role === "user"
           ? `<p>${escapeHtml(m.content || "").replace(/\n/g, "<br>")}</p>`
           : renderMarkdown(m.content || "");
@@ -3927,7 +3927,7 @@
         hr{border:none;border-top:1px solid #ddd;margin:12px 0;}
         @media print{body{margin:0;padding:12px;}.msg{border-color:#ccc;}}
       </style></head><body>
-      <h1 class="doc-title">${escapeHtml(chatTitle)} — NEURON AI</h1>
+      <h1 class="doc-title">${escapeHtml(chatTitle)} — NEURON</h1>
       ${bodyHtml}
       <script>setTimeout(()=>window.print(), 350);<\/script>
       </body></html>`);
@@ -4234,7 +4234,7 @@
         : localStorage.getItem(APP_VERSION_KEY);
       const seenVer = localStorage.getItem(SEEN_WHATS_NEW_KEY);
 
-      if (els.appVersionLabel) els.appVersionLabel.textContent = `NEURON AI v${localVer || serverVer}`;
+      if (els.appVersionLabel) els.appVersionLabel.textContent = `NEURON v${localVer || serverVer}`;
 
       if (!localVer) {
         if (!state.user) {
@@ -4540,7 +4540,7 @@
       const cred = await navigator.credentials.create({
         publicKey: {
           challenge,
-          rp: { name: "NEURON AI" },
+          rp: { name: "NEURON" },
           user: { id: userId, name: state.user?.username || "user", displayName: state.user?.display_name || "User" },
           pubKeyCredParams: [{ alg: -7, type: "public-key" }, { alg: -257, type: "public-key" }],
           authenticatorSelection: { authenticatorAttachment: "platform", userVerification: "required" },

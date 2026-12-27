@@ -423,7 +423,7 @@ def require_user(request: Request) -> Dict[str, Any]:
     token = request.cookies.get(SESSION_COOKIE_NAME)
     user = get_session_user(token)
     if not user:
-        raise HTTPException(status_code=401, detail="Please log in to use NEURON AI.")
+        raise HTTPException(status_code=401, detail="Please log in to use NEURON.")
     return user
 
 

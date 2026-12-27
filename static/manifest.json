@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "NEURON AI",
-  "short_name": "NEURON AI",
+  "name": "NEURON",
+  "short_name": "NEURON",
   "description": "Personal AI assistant by Karan Kumar — Voice, Files, Create Studio & Private Chat Lock",
   "start_url": "/",
   "scope": "/",
@@ -41,7 +41,7 @@
     {
       "name": "New Chat",
       "short_name": "New Chat",
-      "description": "Start a new conversation with NEURON AI",
+      "description": "Start a new conversation with NEURON",
       "url": "/?action=new",
       "icons": [{ "src": "/static/icon-192.png?v=47", "sizes": "192x192", "type": "image/png" }]
     },

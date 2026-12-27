@@ -44,7 +44,7 @@ def extract_reminder_intent(message: str) -> Optional[Tuple[str, int]]:
         mult = 1 if unit.startswith("s") else (60 if unit.startswith("m") else 3600)
         due_at = now + max(1, qty) * mult
         task = re.sub(r"\b(remind\s+me|in\s+\d+\s*(?:sec(?:ond)?s?|min(?:ute)?s?|h(?:ou)?rs?)|to|set\s+a\s+reminder)\b", " ", text, flags=re.IGNORECASE)
-        task = re.sub(r"\s+", " ", task).strip(" .,:-") or "Reminder from NEURON AI"
+        task = re.sub(r"\s+", " ", task).strip(" .,:-") or "Reminder from NEURON"
         return task, due_at
 
     # Pattern 2: Hinglish "10 min baad yaad dilana <task>"
@@ -55,7 +55,7 @@ def extract_reminder_intent(message: str) -> Optional[Tuple[str, int]]:
         mult = 1 if unit.startswith("s") else (60 if unit.startswith("m") else 3600)
         due_at = now + max(1, qty) * mult
         task = re.sub(r"\b(\d+\s*(?:min(?:ute)?|ghant[ea]|hour|sec)\s*baad|yaad\s+dila(?:na|o|dena)|mujhe)\b", " ", text, flags=re.IGNORECASE)
-        task = re.sub(r"\s+", " ", task).strip(" .,:-") or "Reminder from NEURON AI"
+        task = re.sub(r"\s+", " ", task).strip(" .,:-") or "Reminder from NEURON"
         return task, due_at
 
     # Pattern 3: at HH[:MM] am/pm
@@ -74,7 +74,7 @@ def extract_reminder_intent(message: str) -> Optional[Tuple[str, int]]:
             if dt_target <= dt_now:
                 dt_target += datetime.timedelta(days=1)
             task = re.sub(r"\b(remind\s+me|at\s+\d{1,2}(?::\d{2})?\s*(?:am|pm)?|to|set\s+a\s+reminder)\b", " ", text, flags=re.IGNORECASE)
-            task = re.sub(r"\s+", " ", task).strip(" .,:-") or "Reminder from NEURON AI"
+            task = re.sub(r"\s+", " ", task).strip(" .,:-") or "Reminder from NEURON"
             return task, int(dt_target.timestamp())
 
     return None
