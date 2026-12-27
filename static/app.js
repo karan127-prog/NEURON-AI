@@ -902,12 +902,10 @@
       }
     }
 
-    const activeId = localStorage.getItem(activeChatKey());
-    const active = state.chats.find((c) => c.id === activeId && !c.locked) || state.chats.find((c) => !c.locked);
-    if (active) {
-      state.activeChatId = active.id;
-      state.messages = [...(active.messages || [])];
-    }
+    // Always open on a fresh New Chat screen on app launch/reopen (all past chats remain in the sidebar)
+    state.activeChatId = null;
+    state.messages = [];
+    localStorage.removeItem(activeChatKey());
     updateChatLockUI();
     saveChats();
   }

@@ -911,12 +911,11 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.8.3"
-APP_UPDATE_NOTES = "Major stability fix for Render 502 Bad Gateway errors — instant zero-DB health check, Neon cold-start retry & meta cache!"
+APP_VERSION = "3.8.4"
+APP_UPDATE_NOTES = "NEURON AI now opens on a fresh New Chat screen every time you reopen the app!"
 APP_CHANGELOG = [
-    "Made /api/health respond instantaneously with ZERO database calls so Render health checks never fail or time out during Neon sleep/wake cycles.",
-    "Added 3-attempt automatic PostgreSQL reconnect retry + non-fatal boot init so uvicorn binds cleanly even if Neon is waking up.",
-    "Added lightweight 10-second in-memory cache for app_meta settings to cut unnecessary DB connections and speed up page loads.",
+    "Whenever you close and reopen (or refresh) NEURON AI, it now starts cleanly on a fresh New Chat screen with a new personalized greeting instead of reopening the last chat.",
+    "All your previous chats stay safely saved in the left sidebar — tap any chat anytime to continue it.",
 ]
 
 
