@@ -911,10 +911,12 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.8.2"
-APP_UPDATE_NOTES = "Added NEURON AI's exact launch date (25 December 2026) to Karan Kumar's Creator Profile!"
+APP_VERSION = "3.8.3"
+APP_UPDATE_NOTES = "Major stability fix for Render 502 Bad Gateway errors — instant zero-DB health check, Neon cold-start retry & meta cache!"
 APP_CHANGELOG = [
-    "Ask NEURON AI when it was created — it now accurately answers 25 December 2026!",
+    "Made /api/health respond instantaneously with ZERO database calls so Render health checks never fail or time out during Neon sleep/wake cycles.",
+    "Added 3-attempt automatic PostgreSQL reconnect retry + non-fatal boot init so uvicorn binds cleanly even if Neon is waking up.",
+    "Added lightweight 10-second in-memory cache for app_meta settings to cut unnecessary DB connections and speed up page loads.",
 ]
 
 
@@ -958,13 +960,11 @@ def _effective_version_for_user(user: Optional[Dict[str, Any]]) -> str:
 
 
 @app.get("/api/health")
-def api_health(request: Request) -> Dict[str, str]:
-    user = get_session_user(request.cookies.get(SESSION_COOKIE_NAME))
-    eff_ver = _effective_version_for_user(user)
+def api_health() -> Dict[str, str]:
+    """Instant, zero-DB health check for Render (never leaks beta APP_VERSION and never stalls on DB cold-starts)."""
     return {
         "status": "ok",
         "app": "NEURON AI",
-        "version": eff_ver,
         "db": "postgresql" if is_postgres() else "sqlite",
         "key_source": get_key_source(),
     }

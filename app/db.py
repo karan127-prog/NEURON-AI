@@ -180,8 +180,18 @@ def get_conn() -> Any:
     if is_postgres():
         import psycopg
         from psycopg.rows import dict_row
-        raw = psycopg.connect(_get_database_url(), row_factory=dict_row, connect_timeout=10)
-        return _PgConnWrapper(raw)
+        db_url = _get_database_url()
+        last_err: Exception | None = None
+        for attempt in range(3):
+            try:
+                raw = psycopg.connect(db_url, row_factory=dict_row, connect_timeout=15)
+                return _PgConnWrapper(raw)
+            except Exception as e:
+                last_err = e
+                print(f"[NEURON DB] postgres connect attempt {attempt + 1}/3 failed: {str(e)[:180]}", flush=True)
+                if attempt < 2:
+                    time.sleep(1.5 * (attempt + 1))
+        raise last_err if last_err else RuntimeError("PostgreSQL connection failed")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(DB_PATH), timeout=15.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
@@ -621,25 +631,38 @@ def get_db_stats_and_logs(log_limit: int = 30) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Global Settings (Signup Open/Invite-Only) & Online Safe DB Backup
 # ---------------------------------------------------------------------------
+_META_CACHE: Dict[str, Tuple[str, float]] = {}
+_META_CACHE_TTL = 10.0
+
+
 def db_get_meta(key: str, default: str = "") -> str:
+    now = time.monotonic()
+    cached = _META_CACHE.get(key)
+    if cached and (now - cached[1]) < _META_CACHE_TTL:
+        return cached[0]
     with _DB_LOCK:
         conn = get_conn()
         try:
             row = conn.execute("SELECT value FROM app_meta WHERE key=?", (key,)).fetchone()
-            return str(row["value"]) if row else default
+            val = str(row["value"]) if row else default
+            if row:
+                _META_CACHE[key] = (val, now)
+            return val
         finally:
             conn.close()
 
 
 def db_set_meta(key: str, value: str) -> None:
+    sval = str(value)
     with _DB_LOCK:
         conn = get_conn()
         try:
             conn.execute(
                 "INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                (key, str(value)),
+                (key, sval),
             )
             conn.commit()
+            _META_CACHE[key] = (sval, time.monotonic())
         finally:
             conn.close()
 
@@ -1847,5 +1870,8 @@ def db_clear_personal_msgs(char_id: str, owner: str) -> None:
             conn.close()
 
 
-# Initialize schema & auto-migrate legacy JSON files on import
-init_db()
+# Initialize schema & auto-migrate legacy JSON files on import (non-fatal if DB is waking up on Render boot)
+try:
+    init_db()
+except Exception as _boot_err:
+    print(f"[NEURON DB] warning: init_db failed on import (will retry safely on startup/request): {_boot_err}", flush=True)
