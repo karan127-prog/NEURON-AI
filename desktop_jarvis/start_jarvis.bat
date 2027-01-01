@@ -42,7 +42,9 @@ if not exist "%APPDATA%\NEURON-Jarvis\session.json" (
 )
 
 echo.
-echo [NEURON] Starting hands-free Hey NEURON overlay in background...
+echo [NEURON] Restarting hands-free Hey NEURON overlay on your active mic...
+powershell -NoProfile -Command "Get-CimInstance Win32_Process -Filter \"Name='python.exe' OR Name='pythonw.exe'\" | Where-Object { $_.CommandLine -like '*neuron_jarvis.py*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }" >nul 2>&1
+timeout /t 1 /nobreak >nul
 start "" "%PYW%" "%~dp0neuron_jarvis.py"
-echo Done! You can close this window. Say "Hey NEURON" anytime!
+echo Done! Say "Hey NEURON" or "Hey JARVIS" anytime!
 timeout /t 3 >nul

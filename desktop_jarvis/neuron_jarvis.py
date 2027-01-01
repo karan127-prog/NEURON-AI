@@ -54,7 +54,7 @@ SESSION_COOKIE_NAME = "neuron_session"
 SAMPLE_RATE = 16000
 BLOCK_SECONDS = 0.08
 WAKE_RE = re.compile(
-    r"\b(?:(?:hey|hi|hello|ok|okay|suno|yo|oye)\s+)?(?:neuron|nuron|nyuron|neuran|nevron|nyron|neurom|neuro|new\s*ron)\b[\s,.:!?-]*(.*)",
+    r"\b(?:(?:hey|hi|hello|ok|okay|suno|yo|oye)\s+)?(?:neuron|nuron|nyuron|neuran|nevron|nyron|neurom|newron|niron|neoro|new\s*ron|new\s*run|jarvis|jarvish)\b[\s,.:!?-]*(.*)",
     flags=re.IGNORECASE,
 )
 
@@ -658,18 +658,42 @@ def listen_utterance(
     return pcm, max_peak
 
 
-def transcribe_pcm16(pcm_bytes: bytes, locale: str = "en-IN") -> str:
+def transcribe_candidates(pcm_bytes: bytes, locale: str = "en-IN") -> List[str]:
+    """Return top Google STT candidate transcripts (helps catch 'hey neuron' even if #1 is slightly off)."""
     import speech_recognition as sr
 
     rec = sr.Recognizer()
     audio = sr.AudioData(pcm_bytes, SAMPLE_RATE, 2)
     try:
-        return (rec.recognize_google(audio, language=locale) or "").strip()
+        res = rec.recognize_google(audio, language=locale, show_all=True)
+        if isinstance(res, dict):
+            alts = res.get("alternative") or []
+            return [str(a.get("transcript") or "").strip() for a in alts if a.get("transcript")]
+        if isinstance(res, str) and res.strip():
+            return [res.strip()]
+        return []
     except sr.UnknownValueError:
-        return ""
+        return []
     except Exception as e:
         log_msg(f"STT error: {e}")
-        return ""
+        return []
+
+
+def transcribe_pcm16(pcm_bytes: bytes, locale: str = "en-IN") -> str:
+    cands = transcribe_candidates(pcm_bytes, locale=locale)
+    return cands[0] if cands else ""
+
+
+def _active_input_name(device: Optional[int] = None) -> str:
+    try:
+        import sounddevice as sd
+        # Refresh PortAudio's view so newly connected Bluetooth headsets are picked up cleanly!
+        sd._terminate()
+        sd._initialize()
+        info = sd.query_devices(device, "input")
+        return str(info.get("name") or "default")
+    except Exception:
+        return "default"
 
 
 def _jarvis_worker(
@@ -680,32 +704,41 @@ def _jarvis_worker(
     device: Optional[int] = None,
 ) -> None:
     locale = SPEECH_LOCALES.get(cloud.language, "en-IN")
-    try:
-        import sounddevice as sd
-        dev_info = sd.query_devices(device, "input")
-        log_msg(f"Listening on mic: {dev_info.get('name')} (lang={cloud.language}, locale={locale})")
-    except Exception as e:
-        log_msg(f"Mic query error: {e}")
+    last_mic_name = _active_input_name(device)
+    log_msg(f"Listening on mic: {last_mic_name} (lang={cloud.language}, locale={locale})")
     if on_ready:
         on_ready()
 
     silent_cycles = 0
     warned_silent = False
+    cycle_num = 0
 
     while not stop_event.is_set():
-        # Passive standby — NO overlay visible while you work!
+        cycle_num += 1
+        # Every ~25 seconds on passive standby, check if user connected/disconnected a Bluetooth headset
+        if cycle_num % 4 == 0 and device is None:
+            try:
+                import sounddevice as sd
+                cur_name = str(sd.query_devices(None, "input").get("name") or "default")
+                if cur_name != last_mic_name:
+                    last_mic_name = cur_name
+                    log_msg(f"Switched mic -> {last_mic_name}")
+            except Exception:
+                pass
+
+        # Passive standby - NO overlay visible while you work!
         try:
             pcm, peak = listen_utterance(
-                max_seconds=6.5, silence_seconds=0.85, start_timeout=8.0, stop_event=stop_event, device=device
+                max_seconds=6.0, silence_seconds=0.78, start_timeout=4.5, stop_event=stop_event, device=device
             )
         except Exception as e:
             log_msg(f"Mic stream error: {e}")
-            time.sleep(1.5)
+            time.sleep(1.2)
             continue
         if not pcm or stop_event.is_set():
             if peak < 0.0001:
                 silent_cycles += 1
-                if silent_cycles >= 2 and not warned_silent:
+                if silent_cycles >= 3 and not warned_silent:
                     warned_silent = True
                     log_msg("WARNING: Mic returning pure silence (peak < 0.0001). Check Windows Microphone Privacy or mute key!")
                     hud.show("idle", "NEURON · Mic is Muted/Blocked", "Turn ON Windows Mic access or unmute headset")
@@ -716,21 +749,28 @@ def _jarvis_worker(
             continue
         silent_cycles = 0
         warned_silent = False
-        heard = transcribe_pcm16(pcm, locale=locale)
-        if not heard:
+        cands = transcribe_candidates(pcm, locale=locale)
+        if not cands:
             continue
-        log_msg(f"Heard: {heard!r} (peak={peak:.4f})")
-        m = WAKE_RE.search(heard)
+        log_msg(f"Heard: {cands[:3]!r} (peak={peak:.4f})")
+        m = None
+        matched_text = ""
+        for c in cands:
+            hit = WAKE_RE.search(c)
+            if hit:
+                m = hit
+                matched_text = c
+                break
         if not m:
             continue
 
-        log_msg(f"WAKE DETECTED: {heard!r}")
+        log_msg(f"WAKE DETECTED: {matched_text!r}")
         play_chime("wake")
         pending_cmd = (m.group(1) or "").strip()
         first = (cloud.display_name or "").split()[0] if cloud.display_name else ""
 
-        # Active translucent overlay session — NEVER opens browser, NEVER steals focus!
-        hud.show("listening", "NEURON · Listening", pending_cmd or (f"Haan {first}, bolo!" if first else "Listening…"))
+        # Active translucent overlay session - NEVER opens browser, NEVER steals focus!
+        hud.show("listening", "NEURON · Listening", pending_cmd or (f"Haan {first}, bolo!" if first else "Listening..."))
 
         if not pending_cmd:
             ack = f"Haan {first}, bolo." if cloud.language != "en" and first else ("Yes, I'm listening." if cloud.language == "en" else "Haan, bolo.")
