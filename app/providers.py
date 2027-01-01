@@ -554,6 +554,55 @@ def _build_user_prompt(
     return "\n\n---\n\n".join(parts)
 
 
+def transcribe_audio_bytes(
+    audio_bytes: bytes,
+    mime_type: str = "audio/wav",
+    language: str = "hinglish",
+    api_key_override: str = "",
+) -> str:
+    """High-accuracy speech-to-text using Gemini native audio (far better than free Google STT for Hinglish/Hindi!)."""
+    if not audio_bytes:
+        return ""
+    s = get_settings()
+    api_key = (api_key_override or s.get("GEMINI_API_KEY") or "").strip()
+    if not api_key:
+        raise ProviderError("No Gemini API key configured for voice transcription.")
+    lang = (language or "hinglish").strip().lower()
+    if lang == "en":
+        lang_hint = "Transcribe in accurate English."
+    elif lang == "hi":
+        lang_hint = "Transcribe accurately in Hindi (Devanagari script) or English words if spoken."
+    else:
+        lang_hint = (
+            "The speaker speaks Hinglish (natural mix of Hindi and English), Hindi, or English. "
+            "Transcribe EXACTLY what was said in clean Roman script (English alphabet for Hindi words, e.g. 'aaj ka weather kaisa hai'). "
+            "Recognize names like 'NEURON', 'Karan', 'Bhojpuri', 'Python' accurately."
+        )
+    prompt = (
+        f"{lang_hint} Output ONLY the exact spoken words as plain text — no quotes, no commentary, no timestamps. "
+        "If the audio is just silence, noise, or unintelligible, return an empty string."
+    )
+    client = _get_gemini_client(api_key)
+    candidates = ["gemini-3.5-flash-lite", "gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-2.0-flash"]
+    last_err: Exception | None = None
+    for model_name in candidates:
+        try:
+            resp = client.models.generate_content(
+                model=model_name,
+                contents=[
+                    types.Part.from_bytes(data=audio_bytes, mime_type=mime_type or "audio/wav"),
+                    types.Part.from_text(text=prompt),
+                ],
+                config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=200),
+            )
+            txt = (getattr(resp, "text", None) or "").strip().strip('"').strip("'")
+            return txt
+        except Exception as e:
+            last_err = e
+            continue
+    raise ProviderError(f"Audio transcription failed: {last_err}")
+
+
 def _prepare_gemini_contents(
     user_prompt: str,
     history: List[Dict[str, str]],

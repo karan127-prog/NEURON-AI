@@ -423,6 +423,25 @@ class NeuronCloudClient:
         except Exception as e:
             print(f"[JARVIS] save chat error: {e}", flush=True)
 
+    def transcribe_audio_cloud(self, pcm_bytes: bytes) -> Optional[str]:
+        """High-accuracy Hinglish/Hindi/English STT via NEURON /api/stt (Gemini native audio)."""
+        wav_bytes = pcm16_to_wav(pcm_bytes, SAMPLE_RATE)
+        if not wav_bytes:
+            return ""
+        try:
+            with httpx.Client(timeout=18.0, cookies=self._cookies()) as client:
+                r = client.post(
+                    f"{self.server}/api/stt",
+                    params={"language": self.language},
+                    files={"audio": ("cmd.wav", wav_bytes, "audio/wav")},
+                )
+                if r.status_code == 200:
+                    return str((r.json() or {}).get("text") or "").strip()
+                log_msg(f"Cloud STT HTTP {r.status_code} — falling back to local STT")
+        except Exception as e:
+            log_msg(f"Cloud STT error ({e}) — falling back to local STT")
+        return None
+
     def synthesize_tts(self, text: str) -> bytes:
         spoken = _strip_for_speech(text)
         if not spoken:
@@ -605,6 +624,18 @@ class FloatingJarvisHUD:
 # ---------------------------------------------------------------------------
 # Microphone VAD & Free Speech Recognition (sounddevice + SpeechRecognition)
 # ---------------------------------------------------------------------------
+def pcm16_to_wav(pcm_bytes: bytes, sample_rate: int = SAMPLE_RATE) -> bytes:
+    if not pcm_bytes:
+        return b""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        wf.writeframes(pcm_bytes)
+    return buf.getvalue()
+
+
 def listen_utterance(
     max_seconds: float = 10.0,
     silence_seconds: float = 1.05,
@@ -613,13 +644,17 @@ def listen_utterance(
     stop_event: Optional[threading.Event] = None,
     device: Optional[int] = None,
 ) -> Tuple[Optional[bytes], float]:
-    """Capture a single spoken utterance as 16kHz mono PCM16 bytes using RMS VAD.
-    Returns (pcm_bytes_or_none, max_peak_seen).
-    """
+    """Capture a single spoken utterance at the mic's native sample rate, cleanly resampled to 16kHz PCM16."""
     import numpy as np
     import sounddevice as sd
 
-    block_size = int(SAMPLE_RATE * BLOCK_SECONDS)
+    try:
+        dev_sr = int(sd.query_devices(device, "input").get("default_samplerate") or SAMPLE_RATE)
+    except Exception:
+        dev_sr = SAMPLE_RATE
+    rec_sr = dev_sr if dev_sr in (16000, 32000, 44100, 48000) else SAMPLE_RATE
+
+    block_size = int(rec_sr * BLOCK_SECONDS)
     frames: List[bytes] = []
     speech_started = False
     started_at = time.monotonic()
@@ -634,7 +669,7 @@ def listen_utterance(
         audio_q.put(bytes(indata))
 
     with sd.RawInputStream(
-        samplerate=SAMPLE_RATE,
+        samplerate=rec_sr,
         blocksize=block_size,
         dtype="int16",
         channels=1,
@@ -680,15 +715,19 @@ def listen_utterance(
 
     if not speech_started or len(frames) < 4:
         return None, max_peak
-    # Auto-gain normalize quiet laptop/headset mics before STT!
-    pcm = b"".join(frames)
-    arr_all = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+    arr_all = np.frombuffer(b"".join(frames), dtype=np.int16).astype(np.float32)
+    # Resample cleanly from native USB mic rate (44.1/48kHz) -> 16kHz mono
+    if rec_sr != SAMPLE_RATE and len(arr_all) > 0:
+        n_out = int(len(arr_all) * SAMPLE_RATE / rec_sr)
+        x_old = np.linspace(0.0, 1.0, len(arr_all), endpoint=False)
+        x_new = np.linspace(0.0, 1.0, n_out, endpoint=False)
+        arr_all = np.interp(x_new, x_old, arr_all)
+    # Gentle auto-gain (cap 3.0x so USB hiss isn't amplified!)
     cur_peak = float(np.max(np.abs(arr_all))) if len(arr_all) else 0.0
-    if 100.0 < cur_peak < 18000.0:
-        gain = min(6.0, 22000.0 / cur_peak)
+    if 300.0 < cur_peak < 14000.0:
+        gain = min(3.0, 20000.0 / cur_peak)
         arr_all = np.clip(arr_all * gain, -32767.0, 32767.0)
-        pcm = arr_all.astype(np.int16).tobytes()
-    return pcm, max_peak
+    return arr_all.astype(np.int16).tobytes(), max_peak
 
 
 def transcribe_candidates(pcm_bytes: bytes, locale: str = "en-IN") -> List[str]:
@@ -863,10 +902,12 @@ def _jarvis_worker(
                 )
                 if not q_pcm:
                     break
-                user_q = transcribe_pcm16(q_pcm, locale=locale)
+                # Prefer Gemini native audio (/api/stt) — far more accurate for Hinglish/Hindi!
+                cloud_txt = cloud.transcribe_audio_cloud(q_pcm)
+                user_q = cloud_txt if cloud_txt is not None else transcribe_pcm16(q_pcm, locale=locale)
                 if not user_q:
                     break
-                log_msg(f"Command: {user_q!r}")
+                log_msg(f"Command ({'gemini' if cloud_txt is not None else 'local'}): {user_q!r}")
 
             low = user_q.lower().replace(".", "").replace("!", "").strip()
             if low in SLEEP_PHRASES:

@@ -131,7 +131,7 @@ from app.generators import (
     register_generated_file,
 )
 from app.parsers import SUPPORTED_EXTENSIONS, parse_file, select_relevant_context
-from app.providers import CUSTOM_MODES, INDIAN_LANGUAGES, ProviderError, generate_reply, list_models, stream_reply
+from app.providers import CUSTOM_MODES, INDIAN_LANGUAGES, ProviderError, generate_reply, list_models, stream_reply, transcribe_audio_bytes
 from app.search import should_skip_web_search, smart_live_search, tavily_search
 from app.tts import INDIAN_FEMALE_VOICES, SARVAM_FEMALE_SPEAKERS, synthesize_speech_bytes
 
@@ -913,10 +913,11 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.9.3"
-APP_UPDATE_NOTES = "1-click Desktop JARVIS Pairing Code — link Google, GitHub, Facebook & X accounts to your Windows 'Hey NEURON' overlay!"
+APP_VERSION = "3.9.4"
+APP_UPDATE_NOTES = "Upgraded Hinglish/Hindi/English Speech-to-Text powered by Gemini native audio (/api/stt)!"
 APP_CHANGELOG = [
-    "Added '🎙 Link Desktop JARVIS' inside Settings → App & Updates: generates a single-use 6-character pairing code (valid 2 minutes) so you can pair any Google/GitHub/Facebook/X account with the Windows floating JARVIS overlay without needing email OTP or a password.",
+    "Added POST /api/stt powered by Gemini 3.5 Flash-Lite native audio understanding — dramatically more accurate for Hinglish, Hindi, accents, and proper nouns like 'NEURON' and 'Bhojpuri' than legacy Google web STT.",
+    "Desktop JARVIS now records at your USB mic's native sample rate, resamples cleanly, and uses /api/stt automatically for voice commands (with seamless fallback).",
 ]
 
 
@@ -2050,6 +2051,31 @@ async def api_tts(payload: TTSRequest, user: Dict[str, Any] = Depends(require_us
         media_type=media_type,
         headers={"Cache-Control": "no-store", "X-Neuron-Voice": engine},
     )
+
+
+@app.post("/api/stt")
+async def api_stt(
+    audio: UploadFile = File(...),
+    language: str = "hinglish",
+    user: Dict[str, Any] = Depends(require_user),
+) -> Dict[str, Any]:
+    raw = await audio.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Empty audio upload.")
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Audio clip too large (max 5 MB).")
+    lang = language if language in INDIAN_LANGUAGES else "hinglish"
+    mime = (audio.content_type or "audio/wav").split(";")[0].strip()
+    try:
+        text = transcribe_audio_bytes(
+            raw,
+            mime_type=mime,
+            language=lang,
+            api_key_override=db_get_user_gemini_key(user["username"]),
+        )
+        return {"text": text}
+    except ProviderError as e:
+        raise HTTPException(status_code=502, detail=str(e))
 
 
 @app.get("/api/memory")
