@@ -17,7 +17,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=47" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=59" />
+  <link rel="stylesheet" href="/static/styles.css?v=60" />
 </head>
 <body>
   <!-- Subtle monochrome moving stars behind every chat (dark theme) -->
@@ -204,6 +204,7 @@
           <span id="attached-count-pill" class="status-pill muted hidden">0 files</span>
         </div>
         <div class="topbar-right">
+          <button id="topbar-call-btn" class="pill-btn pill-outline call-topbar-btn" type="button" title="Call NEURON (Live Voice)">📞 Call</button>
           <button id="topbar-login-btn" class="pill-btn pill-white guest-only hidden" type="button">Log in</button>
           <button id="topbar-signup-btn" class="pill-btn pill-outline guest-only hidden" type="button">Sign up for free</button>
           <button id="lock-chat-btn" class="text-btn authed-only hidden" type="button" title="Lock this private chat">🔒 Lock</button>
@@ -891,12 +892,14 @@
   <!-- Hands-Free Live Voice Call Overlay -->
   <div id="voice-call-overlay" class="voice-call-overlay hidden" role="dialog" aria-modal="true">
     <div class="voice-call-card">
-      <div class="voice-call-title">NEURON · Live Voice</div>
-      <div id="voice-orb" class="voice-orb idle">
+      <div class="voice-call-title">NEURON · LIVE CALL</div>
+      <div id="voice-call-timer" class="voice-call-timer">00:00</div>
+      <div id="voice-orb" class="voice-orb idle" role="button" tabindex="0" title="Tap to interrupt or speak now">
         <div class="voice-orb-core"></div>
       </div>
-      <div id="voice-call-status" class="voice-call-status">Tap anywhere or speak…</div>
+      <div id="voice-call-status" class="voice-call-status">Calling NEURON…</div>
       <div id="voice-call-transcript" class="voice-call-transcript"></div>
+      <div class="voice-call-hint">Tap the orb anytime to interrupt</div>
       <div class="voice-call-actions">
         <button id="voice-mute-btn" type="button" class="btn btn-secondary">🎤 Mute</button>
         <button id="voice-end-btn" type="button" class="btn btn-danger">End Call</button>
@@ -1098,6 +1101,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=69"></script>
+  <script src="/static/app.js?v=70"></script>
 </body>
 </html>

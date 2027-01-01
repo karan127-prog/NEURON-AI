@@ -2332,6 +2332,7 @@
           create_kind: activeCreateKind,
           file_ids: resolvedFiles.map((f) => f.id),
           context_file_ids: contextFiles.map((f) => f.id),
+          voice_call: Boolean(state.inVoiceCall),
           history: historyForApi,
         }),
       });
@@ -2361,10 +2362,11 @@
       let typewriterDone = false;
       let streamFinished = false;
       let fullStreamText = "";
-      let audioStarted = !state.autoSpeak; // When autoSpeak is ON, hold word reveal briefly until first voice audio plays!
+      const useInlineAutoSpeak = state.autoSpeak && !state.inVoiceCall;
+      let audioStarted = !useInlineAutoSpeak; // During Voice Call, playTtsAndWait speaks cleanly (no double-audio!)
 
       // Safety fallback: never wait more than 1.8s before starting word reveal even if audio is slow
-      audioReleaseFallback = state.autoSpeak
+      audioReleaseFallback = useInlineAutoSpeak
         ? setTimeout(() => {
             audioStarted = true;
             kickTypewriter();
@@ -2430,7 +2432,7 @@
         step();
       };
 
-      const liveSpeech = state.autoSpeak
+      const liveSpeech = useInlineAutoSpeak
         ? createLiveSpeechQueue(state.messages.indexOf(assistantMsg), () => {
             if (audioReleaseFallback) clearTimeout(audioReleaseFallback);
             audioStarted = true;
@@ -2677,26 +2679,158 @@
   }
 
   // ---------------------------------------------------------------------------
-  // Hands-Free Live Voice Call Mode
+  // Hands-Free Live Phone Call Mode (v3.9.1)
   // ---------------------------------------------------------------------------
+  let _callTimerId = null;
+  let _callStartedAt = 0;
+  let _callBusy = false; // true while thinking or speaking (prevents duplicate rec.start)
+  let _callSpeaking = false;
+  let _callAudio = null; // unlocked inside user's Call tap so mobile Chrome never blocks playback!
+  let _callAudioCtx = null;
+
+  function formatCallTime(sec) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  }
+
+  function startCallTimer() {
+    stopCallTimer();
+    _callStartedAt = Date.now();
+    const timerEl = document.getElementById("voice-call-timer");
+    if (timerEl) timerEl.textContent = "00:00";
+    _callTimerId = setInterval(() => {
+      if (!state.inVoiceCall) return stopCallTimer();
+      const el = document.getElementById("voice-call-timer");
+      if (el) el.textContent = formatCallTime(Math.floor((Date.now() - _callStartedAt) / 1000));
+    }, 1000);
+  }
+
+  function stopCallTimer() {
+    if (_callTimerId) {
+      clearInterval(_callTimerId);
+      _callTimerId = null;
+    }
+  }
+
+  function unlockCallAudio() {
+    try {
+      if (!_callAudio) _callAudio = new Audio();
+      _callAudio.muted = false;
+      _callAudio.volume = 1.0;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (AC && !_callAudioCtx) _callAudioCtx = new AC();
+      if (_callAudioCtx && _callAudioCtx.state === "suspended") {
+        _callAudioCtx.resume().catch(() => {});
+      }
+    } catch {}
+  }
+
+  function playSoftRingTone() {
+    return new Promise((resolve) => {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return setTimeout(resolve, 450);
+        const ctx = _callAudioCtx || new AC();
+        _callAudioCtx = ctx;
+        const now = ctx.currentTime;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.exponentialRampToValueAtTime(0.06, now + 0.06);
+        gain.gain.setValueAtTime(0.06, now + 0.52);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.62);
+        gain.connect(ctx.destination);
+        for (const freq of [440, 480]) {
+          const osc = ctx.createOscillator();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(freq, now);
+          osc.connect(gain);
+          osc.start(now);
+          osc.stop(now + 0.65);
+        }
+        setTimeout(resolve, 700);
+      } catch {
+        setTimeout(resolve, 450);
+      }
+    });
+  }
+
   function setOrbState(mode, statusText) {
     els.voiceOrb.className = `voice-orb ${mode}`;
     els.voiceCallStatus.textContent = statusText;
   }
 
+  function stopCallPlayback() {
+    _callSpeaking = false;
+    stopSpeaking();
+    if (_callAudio) {
+      try {
+        _callAudio.pause();
+        _callAudio.currentTime = 0;
+        if (_callAudio.dataset.blobUrl) {
+          URL.revokeObjectURL(_callAudio.dataset.blobUrl);
+          delete _callAudio.dataset.blobUrl;
+        }
+      } catch {}
+    }
+    try { window.speechSynthesis?.cancel(); } catch {}
+  }
+
+  function speakWithBrowserFallback(text) {
+    return new Promise((resolve) => {
+      if (!window.speechSynthesis || !state.inVoiceCall) return resolve();
+      try {
+        window.speechSynthesis.cancel();
+        const utter = new SpeechSynthesisUtterance(String(text || "").slice(0, 900));
+        utter.lang = SPEECH_LOCALES[state.language] || "en-IN";
+        utter.rate = 1.02;
+        const voices = window.speechSynthesis.getVoices() || [];
+        const preferred =
+          voices.find((v) => v.lang.toLowerCase().startsWith(utter.lang.toLowerCase().slice(0, 2)) && /female|heera|swara|aria|zira|samantha|neerja/i.test(v.name)) ||
+          voices.find((v) => v.lang.toLowerCase().startsWith(utter.lang.toLowerCase().slice(0, 2)));
+        if (preferred) utter.voice = preferred;
+        utter.onend = () => resolve();
+        utter.onerror = () => resolve();
+        window.speechSynthesis.speak(utter);
+      } catch {
+        resolve();
+      }
+    });
+  }
+
+  function interruptCallAndListen() {
+    if (!state.inVoiceCall) return;
+    if (_callSpeaking) {
+      stopCallPlayback();
+      _callBusy = false;
+      state.voiceMuted = false;
+      els.voiceMuteBtn.textContent = "🎤 Mute";
+      startVoiceCallLoop();
+      return;
+    }
+    if (!_callBusy && !state.callRec) {
+      startVoiceCallLoop();
+    }
+  }
+
   function startVoiceCallLoop() {
-    if (!state.inVoiceCall || state.voiceMuted) return;
+    if (!state.inVoiceCall || state.voiceMuted || _callBusy) return;
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
       alert("Voice call mode needs Chrome, Edge, or Brave!");
       endVoiceCall();
       return;
     }
+    if (state.callRec) {
+      try { state.callRec.abort(); } catch {}
+      state.callRec = null;
+    }
     const rec = new SpeechRec();
     rec.lang = SPEECH_LOCALES[state.language] || "en-IN";
     rec.interimResults = true;
     rec.continuous = false;
     let finalText = "";
+    let lastInterim = "";
 
     setOrbState("listening", "Listening to you…");
     rec.onresult = (e) => {
@@ -2705,78 +2839,154 @@
         if (e.results[i].isFinal) finalText += e.results[i][0].transcript + " ";
         else interim += e.results[i][0].transcript;
       }
+      lastInterim = interim;
       els.voiceCallTranscript.textContent = (finalText + interim).trim();
     };
-    rec.onerror = () => {
-      if (state.inVoiceCall && !state.voiceMuted) {
-        setTimeout(startVoiceCallLoop, 700);
+    rec.onerror = (e) => {
+      state.callRec = null;
+      if (!state.inVoiceCall || state.voiceMuted || _callBusy) return;
+      if (e?.error === "not-allowed" || e?.error === "service-not-allowed") {
+        setOrbState("idle", "Microphone blocked — allow mic permission");
+        els.voiceCallTranscript.textContent = "Enable microphone access in browser settings and tap the orb.";
+        return;
       }
+      setTimeout(startVoiceCallLoop, e?.error === "no-speech" ? 250 : 650);
     };
     rec.onend = async () => {
-      if (!state.inVoiceCall) return;
-      const spoken = finalText.trim();
+      state.callRec = null;
+      if (!state.inVoiceCall || state.voiceMuted || _callBusy) return;
+      const spoken = (finalText.trim() || lastInterim.trim());
       if (!spoken) {
-        if (!state.voiceMuted) setTimeout(startVoiceCallLoop, 400);
+        setTimeout(startVoiceCallLoop, 250);
         return;
       }
+      // Quick voice hang-up commands
+      const low = spoken.toLowerCase().replace(/[.!?]+$/, "").trim();
+      if (["end call", "bye neuron", "cut the call", "hang up", "call band karo"].includes(low)) {
+        setOrbState("speaking", "Bye! Call ended.");
+        await playTtsAndWait(state.language === "en" ? "Bye! Talk to you soon." : "Bye! Phir baat karte hain.");
+        endVoiceCall();
+        return;
+      }
+      _callBusy = true;
       setOrbState("thinking", "Thinking…");
+      els.voiceCallTranscript.textContent = spoken;
       await sendMessage(spoken);
-      if (!state.inVoiceCall) return;
+      if (!state.inVoiceCall) {
+        _callBusy = false;
+        return;
+      }
       const lastMsg = [...state.messages].reverse().find((m) => m.role === "assistant" && !m.isError);
       if (!lastMsg || !lastMsg.content) {
-        startVoiceCallLoop();
+        _callBusy = false;
+        if (state.inVoiceCall && !state.voiceMuted) startVoiceCallLoop();
         return;
       }
+      const cleanSpoken = stripMarkdownForSpeech(lastMsg.content).replace(/\s+/g, " ").trim();
       setOrbState("speaking", "Speaking…");
-      els.voiceCallTranscript.textContent = stripMarkdownForSpeech(lastMsg.content).slice(0, 220);
-      await playTtsAndWait(lastMsg.content);
+      els.voiceCallTranscript.textContent = cleanSpoken.slice(0, 260);
+      await playTtsAndWait(cleanSpoken);
+      _callBusy = false;
       if (state.inVoiceCall && !state.voiceMuted) startVoiceCallLoop();
     };
     state.callRec = rec;
     try {
       rec.start();
-    } catch {}
+    } catch {
+      state.callRec = null;
+      if (state.inVoiceCall && !state.voiceMuted && !_callBusy) {
+        setTimeout(startVoiceCallLoop, 450);
+      }
+    }
   }
 
   async function playTtsAndWait(text) {
-    stopSpeaking();
-    try {
-      const res = await fetch("/api/tts", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: String(text || "").slice(0, 3500), language: state.language || "en" }),
-      });
-      if (!res.ok) return;
-      const blob = await res.blob();
-      if (!state.inVoiceCall) return;
-      const url = URL.createObjectURL(blob);
-      const audio = new Audio(url);
-      state.audioUrl = url;
-      state.audioEl = audio;
-      await new Promise((resolve) => {
-        audio.onended = resolve;
-        audio.onerror = resolve;
-        audio.play().catch(resolve);
-      });
-      stopSpeaking();
-    } catch {}
+    const clean = stripMarkdownForSpeech(String(text || "")).replace(/\s+/g, " ").trim().slice(0, 1800);
+    if (!clean || !state.inVoiceCall) return;
+    stopCallPlayback();
+    _callSpeaking = true;
+
+    // Signed-in users get crisp server Edge/Sarvam voice; fallback to browser speech if unavailable or guest
+    if (state.user) {
+      try {
+        const res = await fetch("/api/tts", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: clean, language: state.language || "en" }),
+        });
+        if (res.ok && state.inVoiceCall && _callSpeaking) {
+          const blob = await res.blob();
+          if (state.inVoiceCall && _callSpeaking && blob.size > 0) {
+            const url = URL.createObjectURL(blob);
+            if (!_callAudio) _callAudio = new Audio();
+            _callAudio.src = url;
+            _callAudio.dataset.blobUrl = url;
+            const played = await new Promise((resolve) => {
+              let done = false;
+              const finish = (ok) => {
+                if (done) return;
+                done = true;
+                resolve(ok);
+              };
+              _callAudio.onended = () => finish(true);
+              _callAudio.onerror = () => finish(false);
+              _callAudio.play().then(() => {}).catch(() => finish(false));
+            });
+            stopCallPlayback();
+            if (played) return;
+          }
+        }
+      } catch {}
+    }
+
+    if (state.inVoiceCall && _callSpeaking) {
+      await speakWithBrowserFallback(clean);
+    }
+    _callSpeaking = false;
   }
 
-  function startVoiceCall() {
+  async function startVoiceCall() {
+    if (state.inVoiceCall) return;
     stopSpeaking();
+    unlockCallAudio();
     state.inVoiceCall = true;
     state.voiceMuted = false;
+    _callBusy = true;
     els.voiceMuteBtn.textContent = "🎤 Mute";
     els.voiceCallTranscript.textContent = "";
+    const timerEl = document.getElementById("voice-call-timer");
+    if (timerEl) timerEl.textContent = "Calling…";
     els.voiceCallOverlay.classList.remove("hidden");
-    startVoiceCallLoop();
+    setOrbState("ringing", "Calling NEURON…");
+
+    await playSoftRingTone();
+    if (!state.inVoiceCall) {
+      _callBusy = false;
+      return;
+    }
+    startCallTimer();
+    const first = state.user ? getFirstName(state.user) : "";
+    const lang = state.language || "en";
+    const greet =
+      lang === "en"
+        ? first ? `Hey ${first}, I'm here! What's on your mind?` : "Hey! I'm here and listening."
+        : first ? `Haan ${first}, bolo! Main sun rahi hoon.` : "Haan bolo! Main sun rahi hoon.";
+    setOrbState("speaking", "Connected");
+    els.voiceCallTranscript.textContent = greet;
+    await playTtsAndWait(greet);
+    _callBusy = false;
+    if (state.inVoiceCall && !state.voiceMuted) {
+      startVoiceCallLoop();
+    }
   }
 
   function endVoiceCall() {
     state.inVoiceCall = false;
-    stopSpeaking();
+    _callBusy = false;
+    stopCallTimer();
+    stopCallPlayback();
     if (state.callRec) {
-      try { state.callRec.stop(); } catch {}
+      try { state.callRec.abort(); } catch {}
       state.callRec = null;
     }
     els.voiceCallOverlay.classList.add("hidden");
@@ -4064,20 +4274,26 @@
     }
   });
 
-  els.voiceCallBtn.addEventListener("click", () => {
-    if (!state.user) {
-      openAuthModal("login");
-      return;
+  els.voiceCallBtn.addEventListener("click", () => startVoiceCall());
+  document.getElementById("topbar-call-btn")?.addEventListener("click", () => startVoiceCall());
+  els.voiceOrb?.addEventListener("click", () => interruptCallAndListen());
+  els.voiceOrb?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      interruptCallAndListen();
     }
-    startVoiceCall();
   });
   els.voiceEndBtn.addEventListener("click", endVoiceCall);
   els.voiceMuteBtn.addEventListener("click", () => {
     state.voiceMuted = !state.voiceMuted;
     els.voiceMuteBtn.textContent = state.voiceMuted ? "🔇 Unmute" : "🎤 Mute";
-    if (state.voiceMuted && state.callRec) {
-      try { state.callRec.stop(); } catch {}
-    } else if (!state.voiceMuted && state.inVoiceCall) {
+    if (state.voiceMuted) {
+      if (state.callRec) {
+        try { state.callRec.abort(); } catch {}
+        state.callRec = null;
+      }
+      if (!_callBusy) setOrbState("idle", "Muted");
+    } else if (state.inVoiceCall && !_callBusy) {
       startVoiceCallLoop();
     }
   });

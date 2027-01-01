@@ -245,6 +245,7 @@ class ChatRequest(BaseModel):
     create_kind: Optional[str] = None
     file_ids: List[str] = Field(default_factory=list)
     context_file_ids: List[str] = Field(default_factory=list)
+    voice_call: bool = False
     history: List[ChatMessage] = Field(default_factory=list)
 
 
@@ -911,11 +912,14 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.9.0"
-APP_UPDATE_NOTES = "Meet our clean new brand name: NEURON (short, sharp & simple)!"
+APP_VERSION = "3.9.1"
+APP_UPDATE_NOTES = "Upgraded Live Phone Call Mode — tap 'Call' anytime and NEURON picks up, greets you by name, and talks back hands-free!"
 APP_CHANGELOG = [
-    "Renamed the assistant across the entire app, splash screen, login modal, settings, voice UI, shared links, PDF/Word/PPT exports, emails, and AI identity from 'NEURON AI' to 'NEURON'.",
-    "All URLs, accounts, chats, encryption keys, and saved files remain 100% unchanged and safe.",
+    "Added a clear '📞 Call' button in the top bar on both PC and Mobile.",
+    "Real phone-call experience: soft WebAudio ringing tone, live call duration timer (00:00), instant spoken greeting by your name, and shorter natural spoken answers during calls.",
+    "Fixed mobile Chrome silent-audio blocking (audio unlock on Call tap) + added instant browser voice fallback so NEURON ALWAYS answers out loud (even for guests or if TTS is busy).",
+    "Tap the glowing orb anytime to interrupt NEURON mid-sentence and speak immediately (barge-in).",
+    "Fixed double-speaking when Auto-Speak was enabled and improved short-phrase speech capture.",
 ]
 
 
@@ -2439,6 +2443,14 @@ def api_chat_stream(payload: ChatRequest, request: Request) -> StreamingResponse
                     f"and address them naturally by name when helpful without overusing it."
                 )
                 mem_text = f"{name_prompt}\n\n{mem_text}".strip()
+        if payload.voice_call:
+            call_rule = (
+                "LIVE PHONE CALL MODE (CRITICAL): The user is talking to you out loud on a live voice call right now. "
+                "Answer naturally like a warm, real friend on a phone call — keep your reply SHORT (1 to 4 crisp spoken sentences), "
+                "conversational, easy to listen to, with NO markdown tables, NO long bullet lists, NO emojis, NO raw URLs, "
+                "and NO code blocks unless the user specifically asks for them."
+            )
+            mem_text = f"{call_rule}\n\n{mem_text}".strip()
         history_slice = [m.model_dump() for m in (payload.history[-6:] if is_guest else payload.history)]
         try:
             for ev in stream_reply(

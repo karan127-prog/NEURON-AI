@@ -1,7 +1,7 @@
-const CACHE_NAME = "neuron-ai-shell-v47";
+const CACHE_NAME = "neuron-ai-shell-v48";
 const PRECACHE = [
-  "/static/styles.css?v=59",
-  "/static/app.js?v=69",
+  "/static/styles.css?v=60",
+  "/static/app.js?v=70",
   "/static/manifest.json?v=48",
   "/static/icon.svg?v=47",
   "/static/icon-192.png?v=47",
