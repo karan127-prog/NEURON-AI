@@ -18,6 +18,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import ctypes
+import difflib
 import getpass
 import io
 import json
@@ -54,9 +55,35 @@ SESSION_COOKIE_NAME = "neuron_session"
 SAMPLE_RATE = 16000
 BLOCK_SECONDS = 0.08
 WAKE_RE = re.compile(
-    r"\b(?:(?:hey|hi|hello|ok|okay|suno|yo|oye)\s+)?(?:neuron|nuron|nyuron|neuran|nevron|nyron|neurom|newron|niron|neoro|new\s*ron|new\s*run|jarvis|jarvish)\b[\s,.:!?-]*(.*)",
+    r"\b(?:(?:hey|hi|hay|hai|a|play|hello|ok|okay|suno|yo|oye)\s+)?(?:neurone|neuron|nuron|nyuron|neuran|nevron|nyron|neurom|newron|niron|niran|neeran|nirone|neoro|neon|new\s*ron|new\s*run|jarvis|jarvish)\b[\s,.:!?-]*(.*)",
     flags=re.IGNORECASE,
 )
+
+_WAKE_TARGETS = ("neuron", "neurone", "nuron", "niran", "jarvis")
+_WAKE_PREFIXES = {"hey", "hi", "hay", "hai", "a", "play", "hello", "ok", "okay", "suno", "yo", "oye"}
+_WAKE_IGNORE_WORDS = {"anyone", "everyone", "someone", "around", "normal", "neural", "natural", "environment", "learn", "return", "iron", "near", "never", "nine", "none", "noon", "born", "turn"}
+
+
+def match_wake_phrase(text: str) -> Optional[str]:
+    """Return trailing command (possibly empty string '') if text contains a wake phrase, else None."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    m = WAKE_RE.search(raw)
+    if m:
+        return (m.group(1) or "").strip()
+    # Fuzzy phonetic fallback for Google STT spelling quirks (e.g. 'hey niran', 'a neurone', 'hey nuran')
+    words = list(re.finditer(r"[A-Za-z]+", raw))
+    for idx, wm in enumerate(words):
+        w = wm.group(0).lower()
+        if len(w) < 4 or w in _WAKE_IGNORE_WORDS:
+            continue
+        best = max(difflib.SequenceMatcher(None, w, tgt).ratio() for tgt in _WAKE_TARGETS)
+        has_prefix = idx > 0 and words[idx - 1].group(0).lower() in _WAKE_PREFIXES
+        if best >= 0.78 or (has_prefix and best >= 0.66):
+            trailing = raw[wm.end():].lstrip(" ,.:!?-")
+            return trailing
+    return None
 
 
 def log_msg(msg: str) -> None:
@@ -743,7 +770,7 @@ def _jarvis_worker(
         if not pcm or stop_event.is_set():
             if peak < 0.0001:
                 silent_cycles += 1
-                if silent_cycles >= 3 and not warned_silent:
+                if silent_cycles >= 6 and not warned_silent:
                     warned_silent = True
                     log_msg("WARNING: Mic returning pure silence (peak < 0.0001). Check Windows Microphone Privacy or mute key!")
                     hud.show("idle", "NEURON · Mic is Muted/Blocked", "Turn ON Windows Mic access or unmute headset")
@@ -758,20 +785,19 @@ def _jarvis_worker(
         if not cands:
             continue
         log_msg(f"Heard: {cands[:3]!r} (peak={peak:.4f})")
-        m = None
+        pending_cmd = None
         matched_text = ""
         for c in cands:
-            hit = WAKE_RE.search(c)
-            if hit:
-                m = hit
+            hit = match_wake_phrase(c)
+            if hit is not None:
+                pending_cmd = hit
                 matched_text = c
                 break
-        if not m:
+        if pending_cmd is None:
             continue
 
-        log_msg(f"WAKE DETECTED: {matched_text!r}")
+        log_msg(f"WAKE DETECTED: {matched_text!r} -> cmd={pending_cmd!r}")
         play_chime("wake")
-        pending_cmd = (m.group(1) or "").strip()
         first = (cloud.display_name or "").split()[0] if cloud.display_name else ""
 
         # Active translucent overlay session - NEVER opens browser, NEVER steals focus!
