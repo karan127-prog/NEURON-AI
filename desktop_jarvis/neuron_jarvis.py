@@ -288,19 +288,24 @@ class NeuronCloudClient:
     def _cookies(self) -> Dict[str, str]:
         return {SESSION_COOKIE_NAME: self.token} if self.token else {}
 
-    def verify_session(self) -> bool:
+    def verify_session(self) -> Optional[bool]:
+        """Return True if valid, False ONLY if server explicitly says unauthenticated, None if server is waking up/offline."""
         try:
-            with httpx.Client(timeout=12.0, cookies=self._cookies()) as client:
+            with httpx.Client(timeout=20.0, cookies=self._cookies()) as client:
                 r = client.get(f"{self.server}/api/auth/me")
-                if r.status_code != 200:
+                if r.status_code == 401:
                     return False
+                if r.status_code != 200:
+                    log_msg(f"Session check got HTTP {r.status_code} (server waking up?); continuing with saved token.")
+                    return None
                 data = r.json()
                 if data.get("authenticated") and data.get("user"):
                     self.display_name = data["user"].get("display_name") or self.display_name
                     return True
                 return False
-        except Exception:
-            return False
+        except Exception as e:
+            log_msg(f"Session check network warning ({e}); continuing with saved token.")
+            return None
 
     def _rotate_chat_if_stale(self) -> None:
         # Start a fresh sidebar chat entry if idle > 30 minutes
@@ -875,10 +880,23 @@ def main() -> None:
         save_session(sess)
 
     cloud = NeuronCloudClient(sess)
-    if not cloud.verify_session():
-        print("[JARVIS] Saved session is expired or invalid. Please log in again.")
-        sess = interactive_login(sess.get("server") or args.server, lang=args.lang or sess.get("language") or "hinglish")
-        cloud = NeuronCloudClient(sess)
+    ver = cloud.verify_session()
+    if ver is False:
+        log_msg("Saved session is expired or invalid.")
+        if sys.stdin and sys.stdin.isatty():
+            print("[JARVIS] Saved session is expired or invalid. Please log in again.")
+            sess = interactive_login(sess.get("server") or args.server, lang=args.lang or sess.get("language") or "hinglish")
+            cloud = NeuronCloudClient(sess)
+        else:
+            # Running headless under pythonw.exe — flash warning HUD instead of crashing on input()!
+            hud = FloatingJarvisHUD()
+            def _exp():
+                hud.show("idle", "NEURON · Session Expired", "Double-click start_jarvis.bat to sign in")
+                time.sleep(5.0)
+                hud.quit()
+            threading.Thread(target=_exp, daemon=True).start()
+            hud.run_mainloop()
+            return
 
     # Single-instance guard so double-clicking start_jarvis.bat twice won't spawn duplicate listeners
     lock_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
