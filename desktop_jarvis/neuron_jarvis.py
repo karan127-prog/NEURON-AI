@@ -669,8 +669,9 @@ def listen_utterance(
             else:
                 if not speech_started:
                     noise_floor = 0.92 * noise_floor + 0.08 * min(rms, 0.02)
+                    # Keep ~0.64s rolling pre-buffer (8 blocks) so the first word 'Hey' is never clipped!
                     frames.append(raw)
-                    if len(frames) > 4:
+                    if len(frames) > 8:
                         frames.pop(0)
                 else:
                     frames.append(raw)
@@ -728,12 +729,43 @@ def _active_input_name(device: Optional[int] = None) -> str:
         return "default"
 
 
+def _hotkey_listener(hotkey_event: threading.Event, stop_event: threading.Event) -> None:
+    """Register Windows global hotkey Ctrl+Shift+Space (100% reliable backup to wake word)."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes.wintypes as wt
+        user32 = ctypes.windll.user32
+        MOD_CONTROL = 0x0002
+        MOD_SHIFT = 0x0004
+        MOD_NOREPEAT = 0x4000
+        VK_SPACE = 0x20
+        HOTKEY_ID = 101
+        if not user32.RegisterHotKey(None, HOTKEY_ID, MOD_CONTROL | MOD_SHIFT | MOD_NOREPEAT, VK_SPACE):
+            log_msg("Hotkey Ctrl+Shift+Space already in use by another app.")
+            return
+        log_msg("Global hotkey ready: Ctrl+Shift+Space")
+        msg = wt.MSG()
+        while not stop_event.is_set():
+            # Non-blocking peek so thread exits cleanly on stop_event
+            if user32.PeekMessageW(ctypes.byref(msg), None, 0, 0, 1):
+                if msg.message == 0x0312 and msg.wParam == HOTKEY_ID:  # WM_HOTKEY
+                    log_msg("HOTKEY TRIGGERED: Ctrl+Shift+Space")
+                    hotkey_event.set()
+            else:
+                time.sleep(0.05)
+        user32.UnregisterHotKey(None, HOTKEY_ID)
+    except Exception as e:
+        log_msg(f"Hotkey listener error: {e}")
+
+
 def _jarvis_worker(
     cloud: NeuronCloudClient,
     hud: FloatingJarvisHUD,
     stop_event: threading.Event,
     on_ready: Optional[Callable[[], None]] = None,
     device: Optional[int] = None,
+    hotkey_event: Optional[threading.Event] = None,
 ) -> None:
     locale = SPEECH_LOCALES.get(cloud.language, "en-IN")
     last_mic_name = _active_input_name(device)
@@ -747,54 +779,74 @@ def _jarvis_worker(
 
     while not stop_event.is_set():
         cycle_num += 1
-        # Every ~25 seconds on passive standby, check if user connected/disconnected a Bluetooth headset
-        if cycle_num % 4 == 0 and device is None:
-            try:
-                import sounddevice as sd
-                cur_name = str(sd.query_devices(None, "input").get("name") or "default")
-                if cur_name != last_mic_name:
-                    last_mic_name = cur_name
-                    log_msg(f"Switched mic -> {last_mic_name}")
-            except Exception:
-                pass
+        # Check global hotkey first for instant zero-latency trigger!
+        triggered_by_hotkey = bool(hotkey_event and hotkey_event.is_set())
+        if triggered_by_hotkey:
+            hotkey_event.clear()
+            pending_cmd = ""
+            matched_text = "Ctrl+Shift+Space"
+        else:
+            # Every ~25 seconds on passive standby, check if user connected/disconnected a Bluetooth headset
+            if cycle_num % 4 == 0 and device is None:
+                try:
+                    import sounddevice as sd
+                    cur_name = str(sd.query_devices(None, "input").get("name") or "default")
+                    if cur_name != last_mic_name:
+                        last_mic_name = cur_name
+                        log_msg(f"Switched mic -> {last_mic_name}")
+                except Exception:
+                    pass
 
-        # Passive standby - NO overlay visible while you work!
-        try:
-            pcm, peak = listen_utterance(
-                max_seconds=6.0, silence_seconds=0.78, start_timeout=4.5, stop_event=stop_event, device=device
-            )
-        except Exception as e:
-            log_msg(f"Mic stream error: {e}")
-            time.sleep(1.2)
-            continue
-        if not pcm or stop_event.is_set():
-            if peak < 0.0001:
-                silent_cycles += 1
-                if silent_cycles >= 6 and not warned_silent:
-                    warned_silent = True
-                    log_msg("WARNING: Mic returning pure silence (peak < 0.0001). Check Windows Microphone Privacy or mute key!")
-                    hud.show("idle", "NEURON · Mic is Muted/Blocked", "Turn ON Windows Mic access or unmute headset")
-                    time.sleep(4.0)
-                    hud.hide()
-            else:
-                silent_cycles = 0
-            continue
-        silent_cycles = 0
-        warned_silent = False
-        cands = transcribe_candidates(pcm, locale=locale)
-        if not cands:
-            continue
-        log_msg(f"Heard: {cands[:3]!r} (peak={peak:.4f})")
-        pending_cmd = None
-        matched_text = ""
-        for c in cands:
-            hit = match_wake_phrase(c)
-            if hit is not None:
-                pending_cmd = hit
-                matched_text = c
-                break
-        if pending_cmd is None:
-            continue
+            # Passive standby - NO overlay visible while you work!
+            try:
+                pcm, peak = listen_utterance(
+                    max_seconds=6.5, silence_seconds=0.95, start_timeout=4.0, stop_event=stop_event, device=device
+                )
+            except Exception as e:
+                log_msg(f"Mic stream error: {e}")
+                time.sleep(1.2)
+                continue
+            if hotkey_event and hotkey_event.is_set():
+                continue
+            if not pcm or stop_event.is_set():
+                if peak < 0.0001:
+                    silent_cycles += 1
+                    if silent_cycles >= 6 and not warned_silent:
+                        warned_silent = True
+                        log_msg("WARNING: Mic returning pure silence (peak < 0.0001). Check Windows Microphone Privacy or mute key!")
+                        hud.show("idle", "NEURON · Mic is Muted/Blocked", "Turn ON Windows Mic access or unmute headset")
+                        time.sleep(4.0)
+                        hud.hide()
+                else:
+                    silent_cycles = 0
+                continue
+            silent_cycles = 0
+            warned_silent = False
+            cands = transcribe_candidates(pcm, locale=locale)
+            pending_cmd = None
+            matched_text = ""
+            for c in cands:
+                hit = match_wake_phrase(c)
+                if hit is not None:
+                    pending_cmd = hit
+                    matched_text = c
+                    break
+            # English fallback check on short wake utterances (en-US nails 'Hey NEURON' much better than en-IN!)
+            if pending_cmd is None and locale != "en-US" and len(pcm) <= int(SAMPLE_RATE * 2 * 4.5):
+                us_cands = transcribe_candidates(pcm, locale="en-US")
+                for c in us_cands:
+                    hit = match_wake_phrase(c)
+                    if hit is not None:
+                        pending_cmd = hit
+                        matched_text = f"[en-US] {c}"
+                        break
+                if pending_cmd is None and us_cands:
+                    cands = list(dict.fromkeys((cands or []) + us_cands))
+            if not cands:
+                continue
+            log_msg(f"Heard: {cands[:4]!r} (peak={peak:.4f})")
+            if pending_cmd is None:
+                continue
 
         log_msg(f"WAKE DETECTED: {matched_text!r} -> cmd={pending_cmd!r}")
         play_chime("wake")
@@ -935,14 +987,16 @@ def main() -> None:
     # Quick startup flash so Karan knows JARVIS is armed and quietly waiting in standby!
     hud = FloatingJarvisHUD()
     stop_event = threading.Event()
+    hotkey_event = threading.Event()
 
     def _ready_flash():
         play_chime("wake")
-        hud.show("listening", "NEURON · Ready", "Say 'Hey NEURON' anytime")
-        time.sleep(1.6)
+        hud.show("listening", "NEURON · Ready", "Say 'Hey NEURON' or press Ctrl+Shift+Space")
+        time.sleep(2.0)
         hud.hide()
 
-    t = threading.Thread(target=_jarvis_worker, args=(cloud, hud, stop_event, _ready_flash, args.mic), daemon=True)
+    threading.Thread(target=_hotkey_listener, args=(hotkey_event, stop_event), daemon=True).start()
+    t = threading.Thread(target=_jarvis_worker, args=(cloud, hud, stop_event, _ready_flash, args.mic, hotkey_event), daemon=True)
     t.start()
     try:
         hud.run_mainloop()
