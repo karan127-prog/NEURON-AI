@@ -2860,11 +2860,14 @@
         setTimeout(startVoiceCallLoop, 250);
         return;
       }
-      // Quick voice hang-up commands
+      // Quick voice hang-up / sleep commands
       const low = spoken.toLowerCase().replace(/[.!?]+$/, "").trim();
-      if (["end call", "bye neuron", "cut the call", "hang up", "call band karo"].includes(low)) {
-        setOrbState("speaking", "Bye! Call ended.");
-        await playTtsAndWait(state.language === "en" ? "Bye! Talk to you soon." : "Bye! Phir baat karte hain.");
+      if (["end call", "bye neuron", "cut the call", "hang up", "call band karo", "go to sleep", "sleep neuron", "so jao"].includes(low)) {
+        const msg = state.language === "en"
+          ? (_jarvisEnabled ? "Going to standby. Just say Hey NEURON anytime!" : "Bye! Talk to you soon.")
+          : (_jarvisEnabled ? "Standby par ja rahi hoon. Jab chaho Hey NEURON bol dena!" : "Bye! Phir baat karte hain.");
+        setOrbState("speaking", msg);
+        await playTtsAndWait(msg);
         endVoiceCall();
         return;
       }
@@ -2945,8 +2948,184 @@
     _callSpeaking = false;
   }
 
-  async function startVoiceCall() {
+  // ---------------------------------------------------------------------------
+  // Hands-Free "Hey NEURON" Wake-Word (JARVIS) Mode (v3.9.2)
+  // ---------------------------------------------------------------------------
+  const JARVIS_MODE_KEY = "neuron_jarvis_mode_v1";
+  const WAKE_RE = /\b(?:(?:hey|hi|hello|ok|okay|suno|yo|oye)\s+)?(?:neuron|nuron|nyuron|new\s*ron)\b[\s,.:!?-]*(.*)/i;
+  let _jarvisEnabled = false;
+  let _jarvisRec = null;
+  let _jarvisRestartTimer = null;
+  let _wakeLock = null;
+
+  function updateJarvisUI() {
+    const pill = document.getElementById("jarvis-mode-btn");
+    const chk = document.getElementById("jarvis-mode-toggle");
+    if (pill) {
+      pill.classList.toggle("active", _jarvisEnabled);
+      pill.title = _jarvisEnabled
+        ? "JARVIS Mode ON — say 'Hey NEURON' anytime (click to turn off)"
+        : "Toggle hands-free 'Hey NEURON' wake word";
+    }
+    if (chk) chk.checked = _jarvisEnabled;
+  }
+
+  async function acquireWakeLock() {
+    try {
+      if ("wakeLock" in navigator && !_wakeLock && _jarvisEnabled) {
+        _wakeLock = await navigator.wakeLock.request("screen");
+        _wakeLock.addEventListener("release", () => {
+          _wakeLock = null;
+        });
+      }
+    } catch {}
+  }
+
+  function releaseWakeLock() {
+    if (_wakeLock) {
+      try { _wakeLock.release(); } catch {}
+      _wakeLock = null;
+    }
+  }
+
+  function playWakeChime() {
+    return new Promise((resolve) => {
+      try {
+        const AC = window.AudioContext || window.webkitAudioContext;
+        if (!AC) return setTimeout(resolve, 180);
+        const ctx = _callAudioCtx || new AC();
+        _callAudioCtx = ctx;
+        const now = ctx.currentTime;
+        const notes = [
+          { f: 523.25, t: 0.0, d: 0.11 },
+          { f: 783.99, t: 0.09, d: 0.18 },
+        ];
+        for (const n of notes) {
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = "sine";
+          osc.frequency.setValueAtTime(n.f, now + n.t);
+          gain.gain.setValueAtTime(0.0001, now + n.t);
+          gain.gain.exponentialRampToValueAtTime(0.08, now + n.t + 0.02);
+          gain.gain.exponentialRampToValueAtTime(0.0001, now + n.t + n.d);
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start(now + n.t);
+          osc.stop(now + n.t + n.d + 0.02);
+        }
+        setTimeout(resolve, 260);
+      } catch {
+        setTimeout(resolve, 180);
+      }
+    });
+  }
+
+  function stopJarvisStandby() {
+    if (_jarvisRestartTimer) {
+      clearTimeout(_jarvisRestartTimer);
+      _jarvisRestartTimer = null;
+    }
+    if (_jarvisRec) {
+      try { _jarvisRec.abort(); } catch {}
+      _jarvisRec = null;
+    }
+  }
+
+  function startJarvisStandby() {
+    if (!_jarvisEnabled || state.inVoiceCall || state.isListening) return;
+    if (document.visibilityState === "hidden") return;
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) return;
+    stopJarvisStandby();
+    const rec = new SpeechRec();
+    rec.lang = SPEECH_LOCALES[state.language] || "en-IN";
+    rec.continuous = true;
+    rec.interimResults = true;
+    let triggered = false;
+
+    rec.onresult = (e) => {
+      if (triggered || !_jarvisEnabled || state.inVoiceCall) return;
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i];
+        const chunk = (res[0]?.transcript || "").trim();
+        const m = WAKE_RE.exec(chunk);
+        if (!m) continue;
+        // Wait for final chunk if there may be a trailing command in the same breath,
+        // unless the user already finished speaking or paused on "Hey NEURON"
+        const trailing = (m[1] || "").trim();
+        if (!res.isFinal && trailing.length > 0) continue;
+        triggered = true;
+        stopJarvisStandby();
+        startVoiceCall(trailing, true);
+        return;
+      }
+    };
+
+    rec.onerror = (e) => {
+      _jarvisRec = null;
+      if (e?.error === "not-allowed" || e?.error === "service-not-allowed") {
+        _jarvisEnabled = false;
+        localStorage.setItem(JARVIS_MODE_KEY, "0");
+        releaseWakeLock();
+        updateJarvisUI();
+        alert("Microphone permission is required for 'Hey NEURON' mode. Please allow microphone access.");
+        return;
+      }
+      if (_jarvisEnabled && !state.inVoiceCall && !triggered) {
+        _jarvisRestartTimer = setTimeout(startJarvisStandby, 700);
+      }
+    };
+
+    rec.onend = () => {
+      _jarvisRec = null;
+      if (_jarvisEnabled && !state.inVoiceCall && !state.isListening && !triggered) {
+        _jarvisRestartTimer = setTimeout(startJarvisStandby, 350);
+      }
+    };
+
+    _jarvisRec = rec;
+    try {
+      rec.start();
+    } catch {
+      _jarvisRec = null;
+      if (_jarvisEnabled && !state.inVoiceCall) {
+        _jarvisRestartTimer = setTimeout(startJarvisStandby, 900);
+      }
+    }
+  }
+
+  function setJarvisMode(enabled) {
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (enabled && !SpeechRec) {
+      alert("'Hey NEURON' hands-free mode requires Chrome, Edge, or Brave.");
+      return;
+    }
+    _jarvisEnabled = Boolean(enabled);
+    localStorage.setItem(JARVIS_MODE_KEY, _jarvisEnabled ? "1" : "0");
+    updateJarvisUI();
+    if (_jarvisEnabled) {
+      unlockCallAudio();
+      acquireWakeLock();
+      playWakeChime();
+      startJarvisStandby();
+    } else {
+      stopJarvisStandby();
+      releaseWakeLock();
+    }
+  }
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && _jarvisEnabled) {
+      acquireWakeLock();
+      if (!state.inVoiceCall && !state.isListening) startJarvisStandby();
+    } else if (document.visibilityState === "hidden") {
+      stopJarvisStandby();
+    }
+  });
+
+  async function startVoiceCall(initialCommand = "", fromWakeWord = false) {
     if (state.inVoiceCall) return;
+    stopJarvisStandby();
     stopSpeaking();
     unlockCallAudio();
     state.inVoiceCall = true;
@@ -2955,22 +3134,48 @@
     els.voiceMuteBtn.textContent = "🎤 Mute";
     els.voiceCallTranscript.textContent = "";
     const timerEl = document.getElementById("voice-call-timer");
-    if (timerEl) timerEl.textContent = "Calling…";
+    if (timerEl) timerEl.textContent = fromWakeWord ? "Listening…" : "Calling…";
     els.voiceCallOverlay.classList.remove("hidden");
-    setOrbState("ringing", "Calling NEURON…");
+    setOrbState("ringing", fromWakeWord ? "At your service…" : "Calling NEURON…");
 
-    await playSoftRingTone();
+    if (fromWakeWord) await playWakeChime();
+    else await playSoftRingTone();
     if (!state.inVoiceCall) {
       _callBusy = false;
       return;
     }
     startCallTimer();
+
+    const oneShot = String(initialCommand || "").trim();
+    if (oneShot.length >= 2) {
+      setOrbState("thinking", "Thinking…");
+      els.voiceCallTranscript.textContent = oneShot;
+      await sendMessage(oneShot);
+      if (!state.inVoiceCall) {
+        _callBusy = false;
+        return;
+      }
+      const lastMsg = [...state.messages].reverse().find((m) => m.role === "assistant" && !m.isError);
+      if (lastMsg && lastMsg.content) {
+        const cleanSpoken = stripMarkdownForSpeech(lastMsg.content).replace(/\s+/g, " ").trim();
+        setOrbState("speaking", "Speaking…");
+        els.voiceCallTranscript.textContent = cleanSpoken.slice(0, 260);
+        await playTtsAndWait(cleanSpoken);
+      }
+      _callBusy = false;
+      if (state.inVoiceCall && !state.voiceMuted) startVoiceCallLoop();
+      return;
+    }
+
     const first = state.user ? getFirstName(state.user) : "";
     const lang = state.language || "en";
-    const greet =
-      lang === "en"
-        ? first ? `Hey ${first}, I'm here! What's on your mind?` : "Hey! I'm here and listening."
-        : first ? `Haan ${first}, bolo! Main sun rahi hoon.` : "Haan bolo! Main sun rahi hoon.";
+    const greet = fromWakeWord
+      ? (lang === "en"
+          ? first ? `Yes ${first}, I'm listening.` : "Yes, I'm listening."
+          : first ? `Haan ${first}, bolo!` : "Haan bolo!")
+      : (lang === "en"
+          ? first ? `Hey ${first}, I'm here! What's on your mind?` : "Hey! I'm here and listening."
+          : first ? `Haan ${first}, bolo! Main sun rahi hoon.` : "Haan bolo! Main sun rahi hoon.");
     setOrbState("speaking", "Connected");
     els.voiceCallTranscript.textContent = greet;
     await playTtsAndWait(greet);
@@ -2990,6 +3195,10 @@
       state.callRec = null;
     }
     els.voiceCallOverlay.classList.add("hidden");
+    // Quietly return to passive "Hey NEURON" standby if JARVIS Mode is ON!
+    if (_jarvisEnabled) {
+      setTimeout(startJarvisStandby, 500);
+    }
   }
 
   function getFirstName(user) {
@@ -4274,6 +4483,8 @@
     }
   });
 
+  document.getElementById("jarvis-mode-btn")?.addEventListener("click", () => setJarvisMode(!_jarvisEnabled));
+  document.getElementById("jarvis-mode-toggle")?.addEventListener("change", (e) => setJarvisMode(Boolean(e.target.checked)));
   els.voiceCallBtn.addEventListener("click", () => startVoiceCall());
   document.getElementById("topbar-call-btn")?.addEventListener("click", () => startVoiceCall());
   els.voiceOrb?.addEventListener("click", () => interruptCallAndListen());

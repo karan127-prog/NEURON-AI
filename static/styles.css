@@ -2732,6 +2732,50 @@ html, body {
   white-space: nowrap;
 }
 
+/* Hands-Free "Hey NEURON" Wake-Word Pill (strictly monochrome) */
+.jarvis-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  white-space: nowrap;
+  color: var(--text-muted);
+}
+
+.jarvis-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--text-muted);
+  opacity: 0.45;
+  flex-shrink: 0;
+}
+
+.jarvis-pill.active {
+  color: var(--text);
+  border-color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.jarvis-pill.active .jarvis-dot {
+  background: #ffffff;
+  opacity: 1;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.85);
+  animation: jarvisPulse 1.6s infinite ease-in-out;
+}
+
+@keyframes jarvisPulse {
+  0%, 100% { transform: scale(1); opacity: 1; }
+  50% { transform: scale(0.72); opacity: 0.5; }
+}
+
+@media (max-width: 640px) {
+  .jarvis-label { display: none; }
+  .jarvis-pill { padding: 6px 9px; }
+}
+
 .voice-call-timer {
   font-size: 0.9rem;
   font-variant-numeric: tabular-nums;

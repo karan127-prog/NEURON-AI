@@ -17,7 +17,7 @@
   <link rel="icon" type="image/svg+xml" href="/static/icon.svg?v=47" />
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" crossorigin="anonymous" />
   <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" crossorigin="anonymous"></script>
-  <link rel="stylesheet" href="/static/styles.css?v=60" />
+  <link rel="stylesheet" href="/static/styles.css?v=61" />
 </head>
 <body>
   <!-- Subtle monochrome moving stars behind every chat (dark theme) -->
@@ -204,6 +204,10 @@
           <span id="attached-count-pill" class="status-pill muted hidden">0 files</span>
         </div>
         <div class="topbar-right">
+          <button id="jarvis-mode-btn" class="pill-btn pill-outline jarvis-pill" type="button" title="Toggle hands-free 'Hey NEURON' wake word">
+            <span class="jarvis-dot" aria-hidden="true"></span>
+            <span class="jarvis-label">Hey NEURON</span>
+          </button>
           <button id="topbar-call-btn" class="pill-btn pill-outline call-topbar-btn" type="button" title="Call NEURON (Live Voice)">📞 Call</button>
           <button id="topbar-login-btn" class="pill-btn pill-white guest-only hidden" type="button">Log in</button>
           <button id="topbar-signup-btn" class="pill-btn pill-outline guest-only hidden" type="button">Sign up for free</button>
@@ -530,6 +534,10 @@
           <div class="settings-group" data-search="voice speak audio web search tavily internet">
             <div class="settings-group-title">Voice &amp; Web</div>
             <div class="toggles-stack">
+              <label class="web-toggle">
+                <input type="checkbox" id="jarvis-mode-toggle" />
+                <span>🎙️ Hands-free "Hey NEURON" wake word (JARVIS Mode)</span>
+              </label>
               <label class="web-toggle">
                 <input type="checkbox" id="auto-speak-toggle" />
                 <span>🔊 Auto-speak replies (Indian Female Voice)</span>
@@ -1101,6 +1109,6 @@
     </div>
   </div>
 
-  <script src="/static/app.js?v=70"></script>
+  <script src="/static/app.js?v=71"></script>
 </body>
 </html>

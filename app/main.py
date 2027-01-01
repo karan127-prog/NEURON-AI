@@ -912,14 +912,12 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.9.1"
-APP_UPDATE_NOTES = "Upgraded Live Phone Call Mode — tap 'Call' anytime and NEURON picks up, greets you by name, and talks back hands-free!"
+APP_VERSION = "3.9.2"
+APP_UPDATE_NOTES = "Hands-free 'Hey NEURON' Wake-Word (JARVIS) Mode — call NEURON out loud without touching your screen!"
 APP_CHANGELOG = [
-    "Added a clear '📞 Call' button in the top bar on both PC and Mobile.",
-    "Real phone-call experience: soft WebAudio ringing tone, live call duration timer (00:00), instant spoken greeting by your name, and shorter natural spoken answers during calls.",
-    "Fixed mobile Chrome silent-audio blocking (audio unlock on Call tap) + added instant browser voice fallback so NEURON ALWAYS answers out loud (even for guests or if TTS is busy).",
-    "Tap the glowing orb anytime to interrupt NEURON mid-sentence and speak immediately (barge-in).",
-    "Fixed double-speaking when Auto-Speak was enabled and improved short-phrase speech capture.",
+    "Added 'Hey NEURON' always-listening standby mode (toggle from the top bar or Settings → Voice & Web).",
+    "Say 'Hey NEURON' (or 'Suno Neuron') while the app is open — NEURON wakes with a sleek chime and answers out loud. One-shot commands like 'Hey NEURON, what's today's news?' work in one breath!",
+    "Auto Screen Wake Lock keeps your phone or desk screen awake while JARVIS Mode is active. Say 'go to sleep' or 'bye neuron' to return to standby.",
 ]
 
 
