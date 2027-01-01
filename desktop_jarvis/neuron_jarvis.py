@@ -26,6 +26,7 @@ import os
 import pathlib
 import queue
 import re
+import socket
 import struct
 import sys
 import tempfile
@@ -47,14 +48,29 @@ APP_TITLE = "NEURON"
 DEFAULT_SERVER = "https://neuron-ai-5c2w.onrender.com"
 CONFIG_DIR = pathlib.Path(os.environ.get("APPDATA") or pathlib.Path.home()) / "NEURON-Jarvis"
 SESSION_FILE = CONFIG_DIR / "session.json"
+LOG_FILE = CONFIG_DIR / "jarvis.log"
 SESSION_COOKIE_NAME = "neuron_session"
 
 SAMPLE_RATE = 16000
 BLOCK_SECONDS = 0.08
 WAKE_RE = re.compile(
-    r"\b(?:(?:hey|hi|hello|ok|okay|suno|yo|oye)\s+)?(?:neuron|nuron|nyuron|new\s*ron)\b[\s,.:!?-]*(.*)",
+    r"\b(?:(?:hey|hi|hello|ok|okay|suno|yo|oye)\s+)?(?:neuron|nuron|nyuron|neuran|nevron|nyron|neurom|neuro|new\s*ron)\b[\s,.:!?-]*(.*)",
     flags=re.IGNORECASE,
 )
+
+
+def log_msg(msg: str) -> None:
+    line = f"[{datetime.now().strftime('%H:%M:%S')}] {msg}"
+    try:
+        print(line, flush=True)
+    except Exception:
+        pass
+    try:
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        with LOG_FILE.open("a", encoding="utf-8") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
 SLEEP_PHRASES = {
     "stop", "go to sleep", "sleep", "sleep neuron", "bye", "bye neuron",
     "so jao", "bas", "thank you neuron", "thanks neuron", "shut up", "band karo",
@@ -561,10 +577,13 @@ def listen_utterance(
     max_seconds: float = 10.0,
     silence_seconds: float = 1.05,
     start_timeout: float = 6.0,
-    threshold_mult: float = 2.6,
+    threshold_mult: float = 2.2,
     stop_event: Optional[threading.Event] = None,
-) -> Optional[bytes]:
-    """Capture a single spoken utterance as 16kHz mono PCM16 bytes using RMS VAD."""
+    device: Optional[int] = None,
+) -> Tuple[Optional[bytes], float]:
+    """Capture a single spoken utterance as 16kHz mono PCM16 bytes using RMS VAD.
+    Returns (pcm_bytes_or_none, max_peak_seen).
+    """
     import numpy as np
     import sounddevice as sd
 
@@ -573,8 +592,9 @@ def listen_utterance(
     speech_started = False
     started_at = time.monotonic()
     last_voice_at = started_at
-    noise_floor = 0.008
-    min_abs_threshold = 0.014
+    noise_floor = 0.0025
+    min_abs_threshold = 0.0038
+    max_peak = 0.0
 
     audio_q: queue.Queue[bytes] = queue.Queue()
 
@@ -586,14 +606,15 @@ def listen_utterance(
         blocksize=block_size,
         dtype="int16",
         channels=1,
+        device=device,
         callback=callback,
     ):
         while True:
             if stop_event and stop_event.is_set():
-                return None
+                return None, max_peak
             now = time.monotonic()
             if not speech_started and (now - started_at) > start_timeout:
-                return None
+                return None, max_peak
             if speech_started and (now - started_at) > max_seconds:
                 break
             try:
@@ -602,6 +623,9 @@ def listen_utterance(
                 continue
             arr = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768.0
             rms = float(np.sqrt(np.mean(arr * arr))) if len(arr) else 0.0
+            peak = float(np.max(np.abs(arr))) if len(arr) else 0.0
+            if peak > max_peak:
+                max_peak = peak
             thresh = max(min_abs_threshold, noise_floor * threshold_mult)
 
             if rms >= thresh:
@@ -612,8 +636,7 @@ def listen_utterance(
                 frames.append(raw)
             else:
                 if not speech_started:
-                    noise_floor = 0.92 * noise_floor + 0.08 * min(rms, 0.03)
-                    # Keep tiny rolling pre-buffer (~0.32s) so first syllable isn't clipped!
+                    noise_floor = 0.92 * noise_floor + 0.08 * min(rms, 0.02)
                     frames.append(raw)
                     if len(frames) > 4:
                         frames.pop(0)
@@ -623,8 +646,16 @@ def listen_utterance(
                         break
 
     if not speech_started or len(frames) < 4:
-        return None
-    return b"".join(frames)
+        return None, max_peak
+    # Auto-gain normalize quiet laptop/headset mics before STT!
+    pcm = b"".join(frames)
+    arr_all = np.frombuffer(pcm, dtype=np.int16).astype(np.float32)
+    cur_peak = float(np.max(np.abs(arr_all))) if len(arr_all) else 0.0
+    if 100.0 < cur_peak < 18000.0:
+        gain = min(6.0, 22000.0 / cur_peak)
+        arr_all = np.clip(arr_all * gain, -32767.0, 32767.0)
+        pcm = arr_all.astype(np.int16).tobytes()
+    return pcm, max_peak
 
 
 def transcribe_pcm16(pcm_bytes: bytes, locale: str = "en-IN") -> str:
@@ -637,7 +668,7 @@ def transcribe_pcm16(pcm_bytes: bytes, locale: str = "en-IN") -> str:
     except sr.UnknownValueError:
         return ""
     except Exception as e:
-        print(f"[JARVIS] STT error: {e}", flush=True)
+        log_msg(f"STT error: {e}")
         return ""
 
 
@@ -646,25 +677,54 @@ def _jarvis_worker(
     hud: FloatingJarvisHUD,
     stop_event: threading.Event,
     on_ready: Optional[Callable[[], None]] = None,
+    device: Optional[int] = None,
 ) -> None:
     locale = SPEECH_LOCALES.get(cloud.language, "en-IN")
-    print(f"[JARVIS] Listening in background for 'Hey NEURON' (lang={cloud.language}, locale={locale})…", flush=True)
+    try:
+        import sounddevice as sd
+        dev_info = sd.query_devices(device, "input")
+        log_msg(f"Listening on mic: {dev_info.get('name')} (lang={cloud.language}, locale={locale})")
+    except Exception as e:
+        log_msg(f"Mic query error: {e}")
     if on_ready:
         on_ready()
 
+    silent_cycles = 0
+    warned_silent = False
+
     while not stop_event.is_set():
         # Passive standby — NO overlay visible while you work!
-        pcm = listen_utterance(max_seconds=6.5, silence_seconds=0.85, start_timeout=8.0, stop_event=stop_event)
-        if not pcm or stop_event.is_set():
+        try:
+            pcm, peak = listen_utterance(
+                max_seconds=6.5, silence_seconds=0.85, start_timeout=8.0, stop_event=stop_event, device=device
+            )
+        except Exception as e:
+            log_msg(f"Mic stream error: {e}")
+            time.sleep(1.5)
             continue
+        if not pcm or stop_event.is_set():
+            if peak < 0.0001:
+                silent_cycles += 1
+                if silent_cycles >= 2 and not warned_silent:
+                    warned_silent = True
+                    log_msg("WARNING: Mic returning pure silence (peak < 0.0001). Check Windows Microphone Privacy or mute key!")
+                    hud.show("idle", "NEURON · Mic is Muted/Blocked", "Turn ON Windows Mic access or unmute headset")
+                    time.sleep(4.0)
+                    hud.hide()
+            else:
+                silent_cycles = 0
+            continue
+        silent_cycles = 0
+        warned_silent = False
         heard = transcribe_pcm16(pcm, locale=locale)
         if not heard:
             continue
+        log_msg(f"Heard: {heard!r} (peak={peak:.4f})")
         m = WAKE_RE.search(heard)
         if not m:
             continue
 
-        print(f"[JARVIS] Wake detected: {heard!r}", flush=True)
+        log_msg(f"WAKE DETECTED: {heard!r}")
         play_chime("wake")
         pending_cmd = (m.group(1) or "").strip()
         first = (cloud.display_name or "").split()[0] if cloud.display_name else ""
@@ -673,7 +733,6 @@ def _jarvis_worker(
         hud.show("listening", "NEURON · Listening", pending_cmd or (f"Haan {first}, bolo!" if first else "Listening…"))
 
         if not pending_cmd:
-            # Brief spoken ack only if you just said "Hey NEURON"
             ack = f"Haan {first}, bolo." if cloud.language != "en" and first else ("Yes, I'm listening." if cloud.language == "en" else "Haan, bolo.")
             ack_audio = cloud.synthesize_tts(ack)
             if ack_audio:
@@ -686,12 +745,15 @@ def _jarvis_worker(
                 pending_cmd = ""
             else:
                 hud.update("listening", "NEURON · Listening", "Speak naturally…")
-                q_pcm = listen_utterance(max_seconds=16.0, silence_seconds=1.15, start_timeout=6.5, stop_event=stop_event)
+                q_pcm, _ = listen_utterance(
+                    max_seconds=16.0, silence_seconds=1.15, start_timeout=6.5, stop_event=stop_event, device=device
+                )
                 if not q_pcm:
                     break
                 user_q = transcribe_pcm16(q_pcm, locale=locale)
                 if not user_q:
                     break
+                log_msg(f"Command: {user_q!r}")
 
             low = user_q.lower().replace(".", "").replace("!", "").strip()
             if low in SLEEP_PHRASES:
@@ -700,12 +762,12 @@ def _jarvis_worker(
 
             hud.update("thinking", "NEURON · Thinking", user_q)
             reply = cloud.ask_and_save(user_q)
+            log_msg(f"Reply: {reply[:140]!r}")
             spoken_preview = _strip_for_speech(reply)
             hud.update("speaking", "NEURON · Speaking", spoken_preview)
             mp3 = cloud.synthesize_tts(reply)
             if mp3:
                 play_mp3_bytes_blocking(mp3, stop_event=stop_event)
-            # Loop cleanly to allow natural follow-up without repeating "Hey NEURON"!
 
         play_chime("sleep")
         hud.hide()
@@ -718,7 +780,26 @@ def main() -> None:
     parser.add_argument("--login", action="store_true", help="Sign in and save session locally")
     parser.add_argument("--logout", action="store_true", help="Delete saved local session")
     parser.add_argument("--test-hud", action="store_true", help="Preview the transparent floating orb for 4s")
+    parser.add_argument("--mic", type=int, default=None, help="Input microphone device index (see --diag)")
+    parser.add_argument("--diag", action="store_true", help="List mics and test live input level")
     args = parser.parse_args()
+
+    if args.diag:
+        import numpy as np
+        import sounddevice as sd
+        print("Default (in, out):", sd.default.device)
+        for i, d in enumerate(sd.query_devices()):
+            if d["max_input_channels"] > 0:
+                print(f"  [{i}] {d['name']} (sr={int(d['default_samplerate'])})")
+        r = sd.rec(int(1.5 * SAMPLE_RATE), samplerate=SAMPLE_RATE, channels=1, dtype="int16", device=args.mic)
+        sd.wait()
+        a = r.astype(np.float32) / 32768.0
+        peak = float(np.max(np.abs(a)))
+        rms = float(np.sqrt(np.mean(a * a)))
+        print(f"Live 1.5s sample: RMS={rms:.5f} PEAK={peak:.5f}")
+        if peak < 0.0001:
+            print("WARNING: PURE SILENCE! Check Windows Settings -> Privacy & security -> Microphone -> Let desktop apps access your microphone, and check mute key / input volume!")
+        return
 
     if args.logout:
         clear_session()
@@ -759,6 +840,14 @@ def main() -> None:
         sess = interactive_login(sess.get("server") or args.server, lang=args.lang or sess.get("language") or "hinglish")
         cloud = NeuronCloudClient(sess)
 
+    # Single-instance guard so double-clicking start_jarvis.bat twice won't spawn duplicate listeners
+    lock_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    try:
+        lock_sock.bind(("127.0.0.1", 47391))
+    except OSError:
+        log_msg("Another NEURON JARVIS instance is already running — exiting duplicate.")
+        return
+
     # Quick startup flash so Karan knows JARVIS is armed and quietly waiting in standby!
     hud = FloatingJarvisHUD()
     stop_event = threading.Event()
@@ -769,7 +858,7 @@ def main() -> None:
         time.sleep(1.6)
         hud.hide()
 
-    t = threading.Thread(target=_jarvis_worker, args=(cloud, hud, stop_event, _ready_flash), daemon=True)
+    t = threading.Thread(target=_jarvis_worker, args=(cloud, hud, stop_event, _ready_flash, args.mic), daemon=True)
     t.start()
     try:
         hud.run_mainloop()
