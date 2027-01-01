@@ -4694,6 +4694,28 @@
   }
 
   els.checkUpdateBtn?.addEventListener("click", () => checkForAppUpdate(true));
+  document.getElementById("jarvis-link-btn")?.addEventListener("click", async () => {
+    const statusEl = document.getElementById("jarvis-link-status");
+    const btn = document.getElementById("jarvis-link-btn");
+    if (!state.user) {
+      openAuthModal("login");
+      return;
+    }
+    if (btn) btn.disabled = true;
+    try {
+      const res = await fetch("/api/auth/device-code", { method: "POST" });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.detail || "Could not create link code.");
+      if (statusEl) {
+        statusEl.innerHTML = `Your one-time code: <strong style="letter-spacing:0.18em;font-size:1.05rem;color:var(--text);">${escapeHtml(data.code)}</strong> (valid for 2 min — paste in Desktop JARVIS)`;
+      }
+      try { await navigator.clipboard.writeText(data.code); } catch {}
+    } catch (err) {
+      if (statusEl) statusEl.textContent = err.message;
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  });
 
   // ---------------------------------------------------------------------------
   // Personal Gemini API Key (BYOK) & Delete My Account (Play Store Policy)

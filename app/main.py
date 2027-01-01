@@ -21,6 +21,7 @@ from app.auth import (
     _verify_password,
     admin_delete_user,
     admin_update_user,
+    create_device_session,
     delete_own_account,
     get_session_user,
     has_any_users,
@@ -912,12 +913,10 @@ def _set_guest_cookie(response: Response, raw_guest_id: str) -> None:
     )
 
 
-APP_VERSION = "3.9.2"
-APP_UPDATE_NOTES = "Hands-free 'Hey NEURON' Wake-Word (JARVIS) Mode — call NEURON out loud without touching your screen!"
+APP_VERSION = "3.9.3"
+APP_UPDATE_NOTES = "1-click Desktop JARVIS Pairing Code — link Google, GitHub, Facebook & X accounts to your Windows 'Hey NEURON' overlay!"
 APP_CHANGELOG = [
-    "Added 'Hey NEURON' always-listening standby mode (toggle from the top bar or Settings → Voice & Web).",
-    "Say 'Hey NEURON' (or 'Suno Neuron') while the app is open — NEURON wakes with a sleek chime and answers out loud. One-shot commands like 'Hey NEURON, what's today's news?' work in one breath!",
-    "Auto Screen Wake Lock keeps your phone or desk screen awake while JARVIS Mode is active. Say 'go to sleep' or 'bye neuron' to return to standby.",
+    "Added '🎙 Link Desktop JARVIS' inside Settings → App & Updates: generates a single-use 6-character pairing code (valid 2 minutes) so you can pair any Google/GitHub/Facebook/X account with the Windows floating JARVIS overlay without needing email OTP or a password.",
 ]
 
 
@@ -1247,6 +1246,48 @@ def api_email_verify_code(payload: EmailOtpVerifyRequest, request: Request, resp
         return {"user": res["user"]}
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+_DEVICE_PAIR_CODES: Dict[str, tuple[str, float]] = {}  # code -> (username, expires_at)
+_DEVICE_PAIR_FAILS: Dict[str, tuple[int, float]] = {}
+
+
+class DeviceExchangeRequest(BaseModel):
+    code: str
+
+
+@app.post("/api/auth/device-code")
+def api_create_device_code(user: Dict[str, Any] = Depends(require_user)) -> Dict[str, Any]:
+    now = time.time()
+    # Prune expired codes
+    for k in [c for c, (_, exp) in _DEVICE_PAIR_CODES.items() if exp < now]:
+        _DEVICE_PAIR_CODES.pop(k, None)
+    alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+    code = "".join(secrets.choice(alphabet) for _ in range(6))
+    _DEVICE_PAIR_CODES[code] = (user["username"], now + 120.0)
+    log_event(user["username"], "device_code_created", "120s TTL")
+    return {"code": code, "expires_in": 120}
+
+
+@app.post("/api/auth/device-exchange")
+def api_exchange_device_code(payload: DeviceExchangeRequest, request: Request) -> Dict[str, Any]:
+    now = time.time()
+    ip_key = _client_ip_hash(request)
+    fails, lock_until = _DEVICE_PAIR_FAILS.get(ip_key, (0, 0.0))
+    if lock_until > now:
+        raise HTTPException(status_code=429, detail="Too many invalid codes. Wait 60 seconds and try again.")
+    code = re.sub(r"[^A-Z0-9]", "", (payload.code or "").strip().upper())
+    entry = _DEVICE_PAIR_CODES.pop(code, None)
+    if not entry or entry[1] < now:
+        fails += 1
+        _DEVICE_PAIR_FAILS[ip_key] = (0 if fails >= 6 else fails, (now + 60.0) if fails >= 6 else 0.0)
+        raise HTTPException(status_code=400, detail="Invalid or expired pairing code. Generate a fresh code in Settings.")
+    _DEVICE_PAIR_FAILS.pop(ip_key, None)
+    try:
+        res = create_device_session(entry[0])
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True, "user": res["user"], "token": res["token"]}
 
 
 @app.patch("/api/auth/profile")

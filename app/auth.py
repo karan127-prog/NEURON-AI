@@ -180,6 +180,30 @@ def login_user(username: str, password: str) -> Dict[str, Any]:
     return {"user": _row_to_public_user(updated), "token": raw_token}
 
 
+def create_device_session(username: str) -> Dict[str, Any]:
+    """Create a fresh persistent session token for an already-verified account (used by Desktop JARVIS pairing)."""
+    uname = (username or "").strip().lower()
+    now = int(time.time())
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT * FROM users WHERE username=?", (uname,)).fetchone()
+        if not row:
+            raise ValueError("Account not found.")
+        if row["disabled"]:
+            raise ValueError("This account has been disabled.")
+        raw_token = secrets.token_urlsafe(32)
+        conn.execute("DELETE FROM sessions WHERE expires_at < ?", (now,))
+        conn.execute(
+            "INSERT INTO sessions (token_hash, username, created_at, expires_at) VALUES (?, ?, ?, ?)",
+            (hash_session_token(raw_token), uname, now, now + SESSION_TTL_SECONDS),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    log_event(uname, "device_pair_login", "paired desktop JARVIS")
+    return {"user": _row_to_public_user(row), "token": raw_token}
+
+
 def logout_token(raw_token: Optional[str]) -> None:
     if not raw_token:
         return

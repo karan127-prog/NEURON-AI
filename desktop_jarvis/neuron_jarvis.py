@@ -196,15 +196,33 @@ def clear_session() -> None:
 def interactive_login(server: str, lang: str = "hinglish") -> Dict[str, Any]:
     server = server.rstrip("/")
     print(f"\n=== {APP_TITLE} Desktop JARVIS Login ({server}) ===")
-    print("1) Email + 6-digit OTP (recommended)")
+    print("1) Link Code from NEURON Settings (works with Google, GitHub, Facebook & X)")
     print("2) Username + Password")
-    choice = input("Choose [1/2]: ").strip() or "1"
+    print("3) Email + 6-digit OTP")
+    choice = input("Choose [1/2/3]: ").strip() or "1"
 
+    token = ""
+    user: Dict[str, Any] = {}
     with httpx.Client(timeout=20.0, follow_redirects=True) as client:
-        if choice == "2":
+        if choice == "1":
+            print("\nOpen NEURON in browser -> Settings -> App & Updates -> 'Get Link Code'")
+            code = input("Enter 6-character Link Code: ").strip().upper()
+            r = client.post(f"{server}/api/auth/device-exchange", json={"code": code})
+            if r.status_code != 200:
+                print("Pairing failed:", r.text)
+                sys.exit(1)
+            body = r.json() or {}
+            token = body.get("token") or ""
+            user = body.get("user") or {}
+        elif choice == "2":
             username = input("Username: ").strip()
             password = getpass.getpass("Password: ")
             r = client.post(f"{server}/api/auth/login", json={"username": username, "password": password})
+            if r.status_code != 200:
+                print("Login failed:", r.text)
+                sys.exit(1)
+            token = client.cookies.get(SESSION_COOKIE_NAME) or ""
+            user = (r.json() or {}).get("user") or {}
         else:
             email = input("Email ID: ").strip()
             s = client.post(f"{server}/api/auth/email/send-code", json={"email": email})
@@ -214,14 +232,14 @@ def interactive_login(server: str, lang: str = "hinglish") -> Dict[str, Any]:
             print("OTP sent! Check your email inbox.")
             code = input("Enter 6-digit code: ").strip()
             r = client.post(f"{server}/api/auth/email/verify-code", json={"email": email, "code": code})
+            if r.status_code != 200:
+                print("Login failed:", r.text)
+                sys.exit(1)
+            token = client.cookies.get(SESSION_COOKIE_NAME) or ""
+            user = (r.json() or {}).get("user") or {}
 
-        if r.status_code != 200:
-            print("Login failed:", r.text)
-            sys.exit(1)
-        token = client.cookies.get(SESSION_COOKIE_NAME) or ""
-        user = (r.json() or {}).get("user") or {}
         if not token:
-            print("Login succeeded but no session cookie returned.")
+            print("Login succeeded but no session token returned.")
             sys.exit(1)
 
     sess = {
