@@ -809,16 +809,6 @@ def _jarvis_worker(
             if hotkey_event and hotkey_event.is_set():
                 continue
             if not pcm or stop_event.is_set():
-                if peak < 0.0001:
-                    silent_cycles += 1
-                    if silent_cycles >= 6 and not warned_silent:
-                        warned_silent = True
-                        log_msg("WARNING: Mic returning pure silence (peak < 0.0001). Check Windows Microphone Privacy or mute key!")
-                        hud.show("idle", "NEURON · Mic is Muted/Blocked", "Turn ON Windows Mic access or unmute headset")
-                        time.sleep(4.0)
-                        hud.hide()
-                else:
-                    silent_cycles = 0
                 continue
             silent_cycles = 0
             warned_silent = False
